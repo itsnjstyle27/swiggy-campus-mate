@@ -15,6 +15,9 @@ PRAGMA foreign_keys=ON;
 
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
+-- Swiggy MCP results kept across restarts: served fresh within their TTL, and as a fallback when Swiggy is busy.
+CREATE TABLE IF NOT EXISTS mcp_cache (key TEXT PRIMARY KEY, saved_at REAL NOT NULL, data TEXT NOT NULL);
+
 CREATE TABLE IF NOT EXISTS hostels (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, gate TEXT NOT NULL,
   residents INTEGER NOT NULL, in_programme INTEGER NOT NULL DEFAULT 1

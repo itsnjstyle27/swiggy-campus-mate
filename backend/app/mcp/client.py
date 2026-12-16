@@ -22,9 +22,12 @@ CLIENT_INFO = {"name": "mess-shield-attendance", "version": "0.1.0"}
 
 
 class McpError(RuntimeError):
-    def __init__(self, message: str, *, auth: bool = False):
+    """auth: the user must sign in again. transient: rate-limited or unreachable, so serve saved data and retry later."""
+
+    def __init__(self, message: str, *, auth: bool = False, transient: bool = False):
         super().__init__(message)
         self.auth = auth
+        self.transient = transient
 
 
 def _parse_body(resp: httpx.Response) -> dict:
@@ -87,16 +90,10 @@ class McpClient:
                 time.sleep(gap)
         resp = self._http.post(self.url, json=payload, headers=self._headers())
         self._last_post = time.monotonic()
-        if resp.status_code == 429:  # rate-limited: wait as asked (briefly), then try once more
-            try:
-                wait = float(resp.headers.get("retry-after", 2))
-            except ValueError:
-                wait = 2.0
-            time.sleep(min(max(wait, 1.0), 8.0))
-            resp = self._http.post(self.url, json=payload, headers=self._headers())
-            self._last_post = time.monotonic()
-            if resp.status_code == 429:
-                raise McpError("Swiggy is limiting requests right now. Wait a minute and try again.")
+        if resp.status_code == 429:  # rate-limited: fail fast; the caller serves saved data and pauses calls
+            raise McpError("Swiggy is limiting requests right now.", transient=True)
+        if resp.status_code >= 500:
+            raise McpError(f"Swiggy MCP returned HTTP {resp.status_code}", transient=True)
         if resp.status_code in (401, 419):
             raise McpError("Swiggy MCP session expired. Sign in again.", auth=True)
         if resp.status_code >= 400 and resp.status_code != 202:
@@ -155,7 +152,7 @@ class McpClient:
             return data
         except httpx.HTTPError as e:
             summary = f"network error: {e.__class__.__name__}"
-            raise McpError(f"Could not reach the {self.server} MCP server") from e
+            raise McpError(f"Could not reach the {self.server} MCP server", transient=True) from e
         except McpError as e:
             summary = str(e)
             raise
@@ -220,5 +217,9 @@ def address_id() -> str:
 def location_args() -> dict:
     """Where to search: the chosen saved address on a real account, the campus coordinates in the simulator."""
     if settings.mcp_mode == "live":
-        return {"addressId": address_id()}
+        try:
+            return {"addressId": address_id()}
+        except McpError as e:
+            if e.auth:
+                raise
     return {"latitude": settings.campus_lat, "longitude": settings.campus_lng}

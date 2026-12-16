@@ -96,7 +96,10 @@ def _tool_search_menu(a: dict) -> dict:
             "inStock": i["inStock"], "restaurant_id": i["restaurant_id"], "restaurant_name": i["restaurant_name"],
             "imageUrl": None, "rating": i["rating"], "totalRatings": "200+", "hasVariants": False, "hasAddons": False,
             "isBestseller": i["isBestseller"], "priceModel": "additive", "description": i["description"],
-            "category": i["category"]} for i in items[off:off + 25]]
+            "category": i["category"], "distanceKm": catalog.RESTAURANT_BY_ID[i["restaurant_id"]]["distanceKm"],
+            "restaurant_rating": catalog.RESTAURANT_BY_ID[i["restaurant_id"]]["avgRating"],
+            "deliveryTimeMinutes": catalog.RESTAURANT_BY_ID[i["restaurant_id"]]["deliveryTimeMinutes"]}
+           for i in items[off:off + 25]]
     return {"data": {"items": out, "query": q, "totalItems": len(items), "hasMore": off + 25 < len(items),
                      "nextOffset": off + 25}}
 
@@ -198,7 +201,7 @@ def call_tool(server: str, name: str, args: dict, session: str) -> dict:
         return {"data": {"restaurants": [d for d in catalog.DINEOUT if _match(q, d["name"], d["offer"])] or catalog.DINEOUT}}
     if server == "instamart" and name == "search_products":
         q = args.get("query", "")
-        return {"data": {"products": [p for p in catalog.INSTAMART if _match(q, p["name"])] or catalog.INSTAMART}}
+        return {"data": {"products": [p for p in catalog.INSTAMART if _match(q, p["name"], p.get("category", ""))] or catalog.INSTAMART}}
     raise KeyError(name)
 
 
