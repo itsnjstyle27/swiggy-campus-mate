@@ -120,3 +120,61 @@ def test_live_shapes_unwrap_top_level_and_null_data():
     view = {"items": [{"menu_item_id": 155, "subtotal": 120}], "pricing": {"item_total": 120}}
     line = swiggy.cart_line(view, "155")                                       # live ids are ints; ours are strings
     assert line and swiggy.line_price(line, view) == 120
+
+
+class _BusySwiggy:
+    """A live client that's rate-limited for its first `busy` calls, then answers like Swiggy."""
+
+    mode = "live"
+
+    def __init__(self, busy: int):
+        self.busy, self.calls = busy, 0
+
+    def call(self, tool, args):
+        from app.mcp.client import McpError
+
+        self.calls += 1
+        if self.calls <= self.busy:
+            raise McpError("Swiggy is limiting requests right now.", transient=True)
+        return {"items": [{"menu_item_id": 900, "name": "Live Dosa", "price": 120, "restaurant_id": "x1",
+                           "restaurant_name": "Live Udupi", "isVeg": True, "inStock": 1, "distanceKm": 1.0}]}
+
+
+def _go_live(monkeypatch, client):
+    import dataclasses
+
+    from app.config import settings
+    from app.mcp import client as mcp
+    from app.services import swiggy
+
+    monkeypatch.setattr(swiggy, "settings", dataclasses.replace(settings, mcp_mode="live"))  # settings is frozen
+    monkeypatch.setattr(mcp, "get", lambda server: client)
+    monkeypatch.setattr(mcp, "address_id", lambda: "addr-1")
+    swiggy.clear_cache()
+    db.kv_set("swiggy_cooldown_until", 0)
+    return swiggy
+
+
+def test_rate_limit_falls_back_to_sample_then_pauses_calls(monkeypatch):
+    busy = _BusySwiggy(busy=99)
+    swiggy = _go_live(monkeypatch, busy)
+    box = swiggy.begin_request()
+    dishes = swiggy.search_dishes("dosa", veg=True)
+    assert dishes and box["source"] == "sample"          # nothing saved yet: the sample catalog answers
+    assert swiggy.cooldown_left() > 0 and busy.calls == 1
+    swiggy.search_dishes("thali", veg=True)
+    assert busy.calls == 1                                # cooling down: Swiggy isn't called again
+
+
+def test_saved_results_outlive_a_rate_limit(monkeypatch):
+    ok = _BusySwiggy(busy=0)
+    swiggy = _go_live(monkeypatch, ok)
+    assert swiggy.search_dishes("dosa", veg=True)[0]["name"] == "Live Dosa"
+    with db.tx() as c:  # make the saved result stale, then let Swiggy rate-limit us
+        c.execute("UPDATE mcp_cache SET saved_at = saved_at - 86400")
+    ok.busy, ok.calls = 99, 0
+    box = swiggy.begin_request()
+    assert swiggy.search_dishes("dosa", veg=True)[0]["name"] == "Live Dosa"
+    assert box["source"] == "saved" and "saved_at" in box
+    view = swiggy.price_cart("x1", [{"menu_item_id": "900", "quantity": 2}])  # priced from the saved price
+    assert view["estimated"] and view["pricing"]["item_total"] == 240
