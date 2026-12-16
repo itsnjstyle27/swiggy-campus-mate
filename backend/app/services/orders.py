@@ -11,7 +11,7 @@ import json
 from .. import clock, db
 from ..domain import rules
 from ..mcp import client as mcp
-from . import attendance
+from . import attendance, swiggy
 from .students import Invalid
 
 BUILDERS_CLUB_CART_CAP_RS = 1000  # Swiggy v1 hard cap on Builders Club orders
@@ -27,7 +27,7 @@ def search(query: str, veg: bool = False) -> dict:
 
 
 def restaurant_menu(rid: str) -> dict:
-    return mcp.get("food").call("get_restaurant_menu", {"restaurantId": rid, **mcp.location_args(), "pageSize": 8}).get("data", {})
+    return swiggy.restaurant_menu(rid)
 
 
 def place(sid: str, restaurant_id: str, items: list[dict], purpose: str = "regular") -> dict:
@@ -36,11 +36,7 @@ def place(sid: str, restaurant_id: str, items: list[dict], purpose: str = "regul
     if purpose not in ("regular", "backlog"):
         raise Invalid("Unknown order type.")
     cart_items = [{"menu_item_id": str(i["menu_item_id"]), "quantity": max(1, min(5, int(i.get("quantity", 1))))} for i in items]
-    food = mcp.get("food")
-    food.call("update_food_cart", {"restaurantId": restaurant_id, "cartItems": cart_items, **mcp.location_args()})
-    cart = food.call("get_food_cart", {"addressId": "campus-gate"})
-    view = cart.get("data", {})
-    view = view.get("data", view)  # docs show both nesting shapes; accept either
+    view = swiggy.price_cart(restaurant_id, cart_items, keep=True)
     pricing = view.get("pricing") or {}
     to_pay = float(pricing.get("to_pay") or 0)
     if to_pay <= 0:

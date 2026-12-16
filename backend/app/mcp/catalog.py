@@ -119,6 +119,7 @@ RESTAURANTS = [
 ]
 RESTAURANT_BY_ID = {r["id"]: r for r in RESTAURANTS}
 PARTNER_IDS = [r["id"] for r in RESTAURANTS if r["partner"]]
+SPONSORED_IDS = [r["id"] for r in RESTAURANTS if r["sponsored"]]
 
 ITEMS = []
 for rid, items in M.items():

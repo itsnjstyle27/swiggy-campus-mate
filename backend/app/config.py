@@ -31,6 +31,8 @@ class Settings:
     # "simulated": our local server that mirrors Swiggy's MCP tool schemas.
     # "live": https://mcp.swiggy.com (needs a Builders Club sign-in via /api/mcp/oauth/start).
     mcp_mode: str = os.getenv("SWIGGY_MCP_MODE", "simulated")
+    # Paid Backlog placements (Swiggy ad contracts; not exposed by the MCP). Comma-separated restaurant ids, live mode only.
+    sponsored_ids: tuple[str, ...] = tuple(x.strip() for x in os.getenv("SWIGGY_SPONSORED_IDS", "").split(",") if x.strip())
     mcp_food_url: str = os.getenv("SWIGGY_MCP_FOOD_URL", "https://mcp.swiggy.com/food")
     mcp_dineout_url: str = os.getenv("SWIGGY_MCP_DINEOUT_URL", "https://mcp.swiggy.com/dineout")
     mcp_instamart_url: str = os.getenv("SWIGGY_MCP_INSTAMART_URL", "https://mcp.swiggy.com/im")
