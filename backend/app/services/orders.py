@@ -22,7 +22,7 @@ def search(query: str, veg: bool = False) -> dict:
     if not q:
         raise Invalid("Type a dish or restaurant.")
     data = mcp.get("food").call("search_menu", {"query": q[:60], **mcp.location_args(), **({"vegFilter": 1} if veg else {})})
-    items = data.get("data", {}).get("items", [])
+    items = swiggy.data_of(data).get("items", [])
     return {"items": items[:20], "mode": mcp.get("food").mode}
 
 
@@ -36,7 +36,8 @@ def place(sid: str, restaurant_id: str, items: list[dict], purpose: str = "regul
     if purpose not in ("regular", "backlog"):
         raise Invalid("Unknown order type.")
     cart_items = [{"menu_item_id": str(i["menu_item_id"]), "quantity": max(1, min(5, int(i.get("quantity", 1))))} for i in items]
-    view = swiggy.price_cart(restaurant_id, cart_items, keep=True)
+    # Priced through Swiggy, then the cart is emptied: the prototype never checks out, so nothing is left in a real cart.
+    view = swiggy.price_cart(restaurant_id, cart_items)
     pricing = view.get("pricing") or {}
     to_pay = float(pricing.get("to_pay") or 0)
     if to_pay <= 0:
