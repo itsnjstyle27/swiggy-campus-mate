@@ -1,0 +1,140 @@
+'use client'
+
+import { useState } from 'react'
+
+import { CheckCircle2, PlugZap, XCircle } from 'lucide-react'
+import { toast } from 'sonner'
+
+import { ErrorBlock, LoadingBlock } from '@/components/app/states'
+import { Card, PageHead } from '@/components/ops/kit'
+import { Button } from '@/components/ui/button'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { api, invalidate } from '@/lib/api'
+import { dayTime } from '@/lib/format'
+import { useApi } from '@/lib/use-api'
+import { cn } from '@/lib/utils'
+
+type Server = 'food' | 'dineout' | 'instamart'
+
+export default function McpPage() {
+  const status = useApi<any>('/mcp/status')
+  const [server, setServer] = useState<Server>('food')
+  const tools = useApi<any>(`/mcp/tools?server=${server}`)
+  const log = useApi<any[]>('/ops/mcp-log?limit=60')
+  const s = status.data
+  const live = s?.mode === 'live'
+
+  const signOut = async () => {
+    try {
+      await api('/mcp/oauth/signout', { method: 'POST' })
+      toast.success('Signed out of Swiggy')
+      invalidate()
+    } catch (e) {
+      toast.error((e as Error).message)
+    }
+  }
+
+  return (
+    <>
+      <PageHead
+        title='Swiggy MCP'
+        sub='Every suggestion, menu lookup and cart goes through Swiggy’s Food MCP tools. In simulated mode a local server mirrors the same tool names and shapes.'
+      />
+      <div className='grid gap-5 lg:grid-cols-[340px_1fr]'>
+        <Card title='Connection'>
+          {!s ? (
+            <LoadingBlock rows={1} />
+          ) : (
+            <div className='space-y-3 text-sm'>
+              <p className='flex items-center gap-2'>
+                {s.connected ? <CheckCircle2 className='text-success size-4' /> : <XCircle className='text-destructive size-4' />}
+                <b>{live ? (s.connected ? 'Connected to Swiggy' : 'Not connected') : 'Simulated MCP server'}</b>
+              </p>
+              <p className='text-muted-foreground'>
+                {live
+                  ? 'Live mode: OAuth 2.1 with PKCE against mcp.swiggy.com. Prototype carts are capped at ₹1,000 and use cash on delivery.'
+                  : 'Simulated mode: no Swiggy account needed. Set SWIGGY_MCP_MODE=live on the backend to use the real servers.'}
+              </p>
+              {live && s.expires_at && <p className='text-muted-foreground text-xs'>Token expires {dayTime(s.expires_at)}</p>}
+              {live &&
+                (s.connected ? (
+                  <Button variant='outline' onClick={signOut}>
+                    Sign out
+                  </Button>
+                ) : (
+                  <Button variant='brand' render={<a href='/api/mcp/oauth/start' />}>
+                    <PlugZap /> Connect Swiggy account
+                  </Button>
+                ))}
+            </div>
+          )}
+        </Card>
+
+        <Card
+          title='Tools'
+          action={
+            <Tabs value={server} onValueChange={v => setServer(v as Server)}>
+              <TabsList>
+                <TabsTrigger value='food'>Food</TabsTrigger>
+                <TabsTrigger value='dineout'>Dineout</TabsTrigger>
+                <TabsTrigger value='instamart'>Instamart</TabsTrigger>
+              </TabsList>
+            </Tabs>
+          }
+        >
+          {tools.error ? (
+            <ErrorBlock message={tools.error.message} onRetry={tools.reload} />
+          ) : !tools.data ? (
+            <LoadingBlock rows={2} />
+          ) : (
+            <ul className='grid gap-2 sm:grid-cols-2'>
+              {(tools.data.tools ?? tools.data).map((t: any) => (
+                <li key={t.name} className='rounded-xl border p-3'>
+                  <p className='font-mono text-xs font-semibold'>{t.name}</p>
+                  <p className='text-muted-foreground mt-0.5 text-xs'>{t.description}</p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      </div>
+
+      <Card className='mt-5' title='Recent tool calls' sub='Logged without student location. Newest first.' action={<Button size='sm' variant='ghost' onClick={log.reload}>Refresh</Button>}>
+        {log.error ? (
+          <ErrorBlock message={log.error.message} onRetry={log.reload} />
+        ) : !log.data ? (
+          <LoadingBlock rows={2} />
+        ) : log.data.length === 0 ? (
+          <p className='text-muted-foreground text-sm'>No calls yet. Open Mess Shield suggestions or search food in the student app.</p>
+        ) : (
+          <div className='overflow-x-auto'>
+            <table className='w-full min-w-[640px] text-xs'>
+              <thead>
+                <tr className='text-muted-foreground border-b'>
+                  <th className='py-2 text-left font-semibold'>Time</th>
+                  <th className='py-2 text-left font-semibold'>Server</th>
+                  <th className='py-2 text-left font-semibold'>Tool</th>
+                  <th className='py-2 text-left font-semibold'>Arguments</th>
+                  <th className='py-2 text-left font-semibold'>Result</th>
+                  <th className='py-2 text-right font-semibold'>ms</th>
+                </tr>
+              </thead>
+              <tbody>
+                {log.data.map(c => (
+                  <tr key={c.id} className='border-b last:border-0'>
+                    <td className='py-1.5 whitespace-nowrap'>{dayTime(c.at)}</td>
+                    <td className='py-1.5'>{c.server}</td>
+                    <td className='py-1.5 font-mono'>{c.tool}</td>
+                    <td className='text-muted-foreground max-w-xs truncate py-1.5 font-mono'>{JSON.stringify(c.args)}</td>
+                    <td className={cn('py-1.5', !c.ok && 'text-destructive')}>{c.summary}</td>
+                    <td className='tabular py-1.5 text-right'>{c.ms}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+    </>
+  )
+}
