@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import threading
-import time
 from datetime import date, datetime, timedelta
 
 from .. import clock, db
@@ -19,17 +18,14 @@ from ..config import settings
 from ..domain import rules
 from ..domain.timeutil import DAY_NAMES, cutoff_for, drop_time, week_start
 from ..mcp import catalog
-from ..mcp import client as mcp
 from ..ml import recommender
 from ..ml.meal_model import FLAG_THRESHOLD, get_model
-from . import attendance, students
+from . import attendance, students, swiggy
 from .students import Invalid
 
 MEALS_SHOWN = ("breakfast", "lunch", "snacks", "dinner")
 _cache_lock = threading.Lock()
-_query_cache: dict[tuple, tuple[float, dict]] = {}
 _candidates: dict[tuple[str, str], dict[str, dict]] = {}
-QUERY_TTL_S = 600
 
 
 # ------------------------------------------------------------------ helpers
@@ -155,16 +151,23 @@ def _is_partner(rid: str, rest: dict) -> bool:
     return rid in catalog.PARTNER_IDS
 
 
-def _search(q: str, veg: bool) -> dict:
-    key = (settings.mcp_mode, q, veg)
-    with _cache_lock:
-        hit = _query_cache.get(key)
-        if hit and time.time() - hit[0] < QUERY_TTL_S:
-            return hit[1]
-    data = mcp.get("food").call("search_restaurants", {"query": q, **mcp.location_args()})
-    with _cache_lock:
-        _query_cache[key] = (time.time(), data)
-    return data
+def _confirm_dish(c: dict, badge_pct: float) -> tuple[float, float]:
+    """Put the dish in a Swiggy cart before any money moves: it must still be on the menu and in stock.
+
+    Returns (menu price as Swiggy prices it now, final price for the student).
+    """
+    view = swiggy.price_cart(c["restaurant_id"], [{"menu_item_id": c["item_id"], "quantity": 1}])
+    line = swiggy.cart_line(view, c["item_id"])
+    if not line or line.get("in_stock") is False:
+        raise Invalid(f"{c['name']} from {c['restaurant_name']} isn't available right now. Refresh suggestions and pick again.")
+    menu_price = float(line.get("subtotal") or line.get("final_price") or (view.get("pricing") or {}).get("item_total") or 0)
+    if menu_price <= 0:
+        raise Invalid(f"Swiggy couldn't price {c['name']}. Try another dish.")
+    after_partner, price = recommender.price_for(menu_price, badge_pct)
+    if not rules.MESS_SHIELD_PRICE_MIN_RS <= after_partner <= rules.MESS_SHIELD_PRICE_MAX_RS:
+        raise Invalid(f"{c['name']} now costs ₹{menu_price:g} on Swiggy, outside Mess Shield's "
+                      f"₹{rules.MESS_SHIELD_PRICE_MIN_RS}–{rules.MESS_SHIELD_PRICE_MAX_RS}. Pick another dish.")
+    return menu_price, price
 
 
 def suggest(sid: str, which: str, meal_keys: list[str] | None = None) -> dict:
@@ -188,7 +191,7 @@ def suggest(sid: str, which: str, meal_keys: list[str] | None = None) -> dict:
     dishes: dict[str, dict] = {}
     calls = 0
     for q in queries:
-        data = _search(q, s["veg"]).get("data", {})
+        data = swiggy.search_restaurants(q)
         calls += 1
         for r in data.get("restaurants", []):
             restaurants[r["id"]] = r
@@ -300,10 +303,10 @@ def subscribe(sid: str, which: str, selections: list[dict]) -> dict:
         slot = sel.get("slot") or rules.DEFAULT_SLOT_FOR_MEAL[m["meal"]]
         if slot not in rules.SLOT_BY_KEY or rules.SLOT_BY_KEY[slot].meal != m["meal"]:
             raise Invalid("Pick a valid drop slot.")
-        after, price = recommender.price_for(c["menu_price"], badge_pct)
+        menu_price, price = _confirm_dish(c, badge_pct)
         total += price
         day = int(key.split("-")[0])
-        rows.append((ws + timedelta(days=day), m["meal"], slot, c, price, m.get("reasons", [])))
+        rows.append((ws + timedelta(days=day), m["meal"], slot, c, menu_price, price, m.get("reasons", [])))
 
     w = wallet(sid)
     if w["available_rs"] < total:
@@ -312,13 +315,14 @@ def subscribe(sid: str, which: str, selections: list[dict]) -> dict:
     with db.tx() as conn:
         conn.execute("INSERT OR IGNORE INTO plans(student_id, week_start, created_at) VALUES (?,?,?)", (sid, ws.isoformat(), now.isoformat()))
         pid = conn.execute("SELECT id FROM plans WHERE student_id = ? AND week_start = ?", (sid, ws.isoformat())).fetchone()["id"]
-        for d, meal, slot, c, price, reasons in rows:
+        for d, meal, slot, c, menu_price, price, reasons in rows:
             conn.execute("DELETE FROM plan_meals WHERE student_id = ? AND meal_date = ? AND meal = ? AND skipped = 1", (sid, d.isoformat(), meal))
             conn.execute("INSERT INTO plan_meals(plan_id, student_id, meal_date, meal, slot, restaurant_id, restaurant_name, item_id, item_name, "
                          "is_veg, menu_price, price_rs, badge_pct, reasons, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                          (pid, sid, d.isoformat(), meal, slot, c["restaurant_id"], c["restaurant_name"], c["item_id"], c["name"],
-                          int(c["is_veg"]), c["menu_price"], price, badge_pct, json.dumps(reasons), now.isoformat()))
-    return {"week": week_view(sid, which), "wallet": wallet(sid), "booked": len(rows), "total_rs": total}
+                          int(c["is_veg"]), menu_price, price, badge_pct, json.dumps(reasons), now.isoformat()))
+    return {"week": week_view(sid, which), "wallet": wallet(sid), "booked": len(rows), "total_rs": total,
+            "confirmed_with_swiggy": len(rows)}
 
 
 def _own_meal(sid: str, meal_id: int) -> dict:
@@ -337,6 +341,13 @@ def change_meal(sid: str, meal_id: int, action: str, item_id: str | None = None,
     if status not in ("scheduled", "skipped"):
         raise Invalid("The cut-off has passed. This meal is already being prepared.")
     d = date.fromisoformat(m["meal_date"])
+    swap_to = None
+    if action == "swap":
+        with _cache_lock:
+            swap_to = _candidates.get((sid, week_start(d).isoformat()), {}).get(item_id or "")
+        if not swap_to:
+            raise Invalid("Refresh suggestions and pick again.")
+        swap_menu_price, swap_price = _confirm_dish(swap_to, m["badge_pct"])
     if action == "unskip" and status == "skipped" and wallet(sid)["available_rs"] < m["price_rs"]:
         raise Invalid(f"Add ₹{int(m['price_rs'] - wallet(sid)['available_rs'] + 0.999)} to your wallet to bring this meal back.")
     with db.tx() as c:
@@ -359,20 +370,16 @@ def change_meal(sid: str, meal_id: int, action: str, item_id: str | None = None,
                 raise Invalid("Too late for that slot.")
             c.execute("UPDATE plan_meals SET slot = ? WHERE id = ?", (slot, meal_id))
         elif action == "swap":
-            with _cache_lock:
-                cand = _candidates.get((sid, week_start(d).isoformat()), {}).get(item_id or "")
-            if not cand:
-                raise Invalid("Refresh suggestions and pick again.")
+            cand = swap_to
             clash = c.execute("SELECT 1 FROM plan_meals WHERE student_id = ? AND meal_date >= ? AND meal_date < ? AND skipped = 0 "
                               "AND restaurant_id = ? AND id != ?", (sid, week_start(d).isoformat(),
                                                                     (week_start(d) + timedelta(days=7)).isoformat(),
                                                                     cand["restaurant_id"], meal_id)).fetchone()
             if clash:
                 raise Invalid(f"{cand['restaurant_name']} is already in this week's plan.")
-            _, price = recommender.price_for(cand["menu_price"], m["badge_pct"])
             c.execute("UPDATE plan_meals SET restaurant_id = ?, restaurant_name = ?, item_id = ?, item_name = ?, is_veg = ?, "
                       "menu_price = ?, price_rs = ? WHERE id = ?", (cand["restaurant_id"], cand["restaurant_name"], cand["item_id"],
-                                                                     cand["name"], int(cand["is_veg"]), cand["menu_price"], price, meal_id))
+                                                                     cand["name"], int(cand["is_veg"]), swap_menu_price, swap_price, meal_id))
         else:
             raise Invalid("Unknown action.")
     return {"meal": _meal_json(_own_meal(sid, meal_id), now), "wallet": wallet(sid)}

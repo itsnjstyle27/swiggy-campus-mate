@@ -368,7 +368,7 @@ function SuggestSheet({ which, keys, badgePct, onClose }: { which: Which; keys: 
         method: 'POST',
         json: { which, selections: chosen.map((x: any) => ({ key: x.meal.key, item_id: x.item.item_id, slot: x.slot })) }
       })
-      toast.success(`Booked ${res.booked} meal${res.booked > 1 ? 's' : ''}. Each one counts toward Attendance.`)
+      toast.success(`Booked ${res.booked} meal${res.booked > 1 ? 's' : ''}. Swiggy confirmed ${res.booked > 1 ? 'each dish is' : 'the dish is'} in stock at this price.`)
       invalidate()
       onClose()
     } catch (e) {
