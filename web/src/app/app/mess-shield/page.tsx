@@ -368,7 +368,10 @@ function SuggestSheet({ which, keys, badgePct, onClose }: { which: Which; keys: 
         method: 'POST',
         json: { which, selections: chosen.map((x: any) => ({ key: x.meal.key, item_id: x.item.item_id, slot: x.slot })) }
       })
-      toast.success(`Booked ${res.booked} meal${res.booked > 1 ? 's' : ''}. Swiggy confirmed ${res.booked > 1 ? 'each dish is' : 'the dish is'} in stock at this price.`)
+      const n = `Booked ${res.booked} meal${res.booked > 1 ? 's' : ''}.`
+      if (res.confirmed_with_swiggy >= res.booked)
+        toast.success(`${n} Swiggy confirmed ${res.booked > 1 ? 'each dish is' : 'the dish is'} in stock at this price.`)
+      else toast.success(n, { description: 'Swiggy was busy, so this uses its last saved price. Nothing is charged until the cut-off.' })
       invalidate()
       onClose()
     } catch (e) {

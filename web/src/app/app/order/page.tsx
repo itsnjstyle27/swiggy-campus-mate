@@ -1,11 +1,14 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 
-import { Loader2, Minus, PartyPopper, Plus, Search, ShoppingBag } from 'lucide-react'
+import Link from 'next/link'
+
+import { ArrowRight, Loader2, Minus, PartyPopper, Plus, Search, ShieldCheck, ShoppingBag } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { VegMark } from '@/components/app/meal-row'
+import { CountsTag, NewTag, StreakNudge } from '@/components/app/promo'
 import { Empty, ErrorBlock, LoadingBlock } from '@/components/app/states'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -24,8 +27,8 @@ type Line = { item: Item; qty: number }
 
 export default function OrderPage() {
   const [q, setQ] = useState('')
-  const [query, setQuery] = useState('Biryani')
-  const [veg, setVeg] = useState(false)
+  const [query, setQuery] = useState<string | null>(null) // set on mount, so a search from Home costs one call
+  const [vegPick, setVeg] = useState<boolean | null>(null) // null: follow the student's veg preference
   const [results, setResults] = useState<Item[] | null>(null)
   const [error, setError] = useState<ApiError | null>(null)
   const [cart, setCart] = useState<Line[]>([])
@@ -34,12 +37,18 @@ export default function OrderPage() {
   const [placing, setPlacing] = useState(false)
   const [done, setDone] = useState<any>(null)
   const me = useApi<any>('/me')
-  const vegDefault = me.data?.veg
+  const att = useApi<any>('/attendance')
+  const week = useApi<any>('/mess-shield/week?which=this')
+  const flagged = week.data?.flagged?.length ?? 0
+  const veg = vegPick ?? Boolean(me.data?.veg)
+  const meReady = Boolean(me.data)
   useEffect(() => {
-    if (vegDefault) setVeg(true)
-  }, [vegDefault])
+    const fromHome = new URLSearchParams(window.location.search).get('q')
+    setQuery(fromHome ? fromHome.slice(0, 60) : 'Biryani')
+  }, [])
 
   useEffect(() => {
+    if (query === null || !meReady) return
     let live = true
     setResults(null)
     setError(null)
@@ -49,7 +58,7 @@ export default function OrderPage() {
     return () => {
       live = false
     }
-  }, [query, veg])
+  }, [query, veg, meReady])
 
   const total = useMemo(() => cart.reduce((s, l) => s + l.item.price * l.qty, 0), [cart])
   const restaurant = cart[0]?.item.restaurant_name
@@ -86,10 +95,8 @@ export default function OrderPage() {
 
   return (
     <div className='space-y-4 pb-24'>
-      <div>
-        <h1 className='text-xl font-extrabold tracking-tight'>Order food</h1>
-        <p className='text-muted-foreground text-sm'>Orders of {rupees(MIN)}+ count toward Attendance.</p>
-      </div>
+      <h1 className='sr-only'>Food</h1>
+      <StreakNudge a={att.data} />
       <form
         onSubmit={e => {
           e.preventDefault()
@@ -127,10 +134,12 @@ export default function OrderPage() {
         <Empty icon={<Search />} title={`Nothing for “${query}”`}>Try another dish, like thali or rolls.</Empty>
       ) : (
         <ul className='space-y-2'>
-          {results.map(it => {
+          {results.map((it, idx) => {
             const n = qtyOf(it.menu_item_id)
             return (
-              <li key={it.menu_item_id} className='bg-card flex items-start gap-3 rounded-2xl border p-3'>
+              <Fragment key={it.menu_item_id}>
+              {idx === 3 && <ShieldInline flagged={flagged} />}
+              <li className='bg-card flex items-start gap-3 rounded-2xl border p-3'>
                 <div className='min-w-0 flex-1'>
                   <p className='flex items-center gap-1.5 text-[14px] font-semibold'>
                     <VegMark veg={it.isVeg} /> <span className='truncate'>{it.name}</span>
@@ -141,7 +150,10 @@ export default function OrderPage() {
                     {it.isBestseller ? ' · Bestseller' : ''}
                   </p>
                   {it.description && <p className='text-muted-foreground mt-0.5 line-clamp-1 text-xs'>{it.description}</p>}
-                  <p className='tabular mt-1 text-sm font-bold'>{rupees(it.price)}</p>
+                  <p className='mt-1 flex items-center gap-2'>
+                    <span className='tabular text-sm font-bold'>{rupees(it.price)}</span>
+                    {it.price >= MIN && <CountsTag />}
+                  </p>
                 </div>
                 {n === 0 ? (
                   <Button size='sm' variant='outline' className='text-success border-success/40 font-bold' onClick={() => add(it)}>
@@ -159,6 +171,7 @@ export default function OrderPage() {
                   </div>
                 )}
               </li>
+              </Fragment>
             )
           })}
         </ul>
@@ -247,7 +260,7 @@ export default function OrderPage() {
           <DialogHeader>
             <DialogTitle className='text-center'>Order placed</DialogTitle>
             <DialogDescription className='text-center'>
-              {done?.restaurant} · {rupees(done?.to_pay)} incl. taxes and delivery (simulated).{' '}
+              {done?.restaurant} · {rupees(done?.to_pay)} incl. taxes and delivery ({done?.estimated ? 'estimated from saved prices while Swiggy is busy' : 'simulated'}).{' '}
               {done?.counts
                 ? done?.attendance?.this_week?.needed === 0
                   ? 'This week is now counted!'
@@ -259,5 +272,29 @@ export default function OrderPage() {
         </DialogContent>
       </Dialog>
     </div>
+  )
+}
+
+/** Mess Shield, offered inside Food results the way Swiggy places an offer card between dishes. */
+function ShieldInline({ flagged }: { flagged: number }) {
+  return (
+    <li>
+      <Link href='/app/mess-shield' className='flex items-center gap-3 rounded-2xl bg-[#1e1f24] p-3.5 text-white'>
+        <span className='bg-primary grid size-11 shrink-0 place-items-center rounded-xl'>
+          <ShieldCheck className='size-6' />
+        </span>
+        <span className='min-w-0 flex-1'>
+          <span className='flex items-center gap-1.5 text-[14px] font-extrabold'>
+            Mess Shield <NewTag />
+          </span>
+          <span className='block text-[12px] leading-snug text-white/80'>
+            {flagged > 0
+              ? `${flagged} mess meal${flagged > 1 ? 's' : ''} this week look skippable. Swap them for ₹99–149 dishes at your gate.`
+              : 'Book ₹99–149 meals for the mess meals you skip. Dropped at your hostel gate.'}
+          </span>
+        </span>
+        <ArrowRight className='size-4 shrink-0' />
+      </Link>
+    </li>
   )
 }
