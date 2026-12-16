@@ -96,6 +96,13 @@ export default function McpPage() {
                 </div>
               )}
               {live && s.expires_at && <p className='text-muted-foreground text-xs'>Token expires {dayTime(s.expires_at)}</p>}
+              {live && (
+                <p className={cn('rounded-lg px-2.5 py-2 text-xs', s.cooldown_s > 0 ? 'bg-warning/12' : 'bg-muted')}>
+                  {s.cooldown_s > 0
+                    ? `Swiggy rate-limited us. Calls are paused for ${Math.ceil(s.cooldown_s / 60)} more min; screens use saved results (${s.saved_results}) or sample data meanwhile.`
+                    : `Calling Swiggy normally. ${s.saved_results} results saved; each is reused for 6 hours.`}
+                </p>
+              )}
               {live &&
                 (s.connected ? (
                   <Button variant='outline' onClick={signOut}>

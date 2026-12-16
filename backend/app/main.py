@@ -43,6 +43,19 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="Mess Shield + Swiggy Attendance", version="0.1.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=[settings.public_web_url, "http://localhost:3000", "http://127.0.0.1:3000"],
                    allow_methods=["*"], allow_headers=["*"])
+
+
+@app.middleware("http")
+async def swiggy_source_header(request: Request, call_next):
+    """Tell the app where a response's restaurant data came from, so it can say "saved" or "sample" in plain words."""
+    box = swiggy.begin_request()
+    response = await call_next(request)
+    if box.get("source") and settings.mcp_mode == "live":
+        response.headers["X-Swiggy-Source"] = box["source"]
+        if box.get("saved_at"):
+            response.headers["X-Swiggy-Saved-At"] = str(int(box["saved_at"]))
+        response.headers["Access-Control-Expose-Headers"] = "X-Swiggy-Source, X-Swiggy-Saved-At"
+    return response
 app.include_router(simulator.router)
 
 
@@ -424,7 +437,7 @@ def ops_mcp_log(limit: int = Query(50, ge=1, le=200)):
 # ------------------------------------------------------------------ Swiggy MCP connection
 @app.get("/api/mcp/status")
 def mcp_status():
-    return {"mode": settings.mcp_mode, **(oauth.status() if settings.mcp_mode == "live" else {"connected": True})}
+    return {"mode": settings.mcp_mode, **(oauth.status() if settings.mcp_mode == "live" else {"connected": True}), **swiggy.status()}
 
 
 @app.get("/api/mcp/tools")
@@ -452,7 +465,21 @@ def mcp_signout():
     oauth.sign_out()
     db.kv_set("swiggy_address_id", None)  # another account has other addresses
     swiggy.clear_cache()
+    db.kv_set("swiggy_cooldown_until", 0)
     return {"ok": True}
+
+
+# Instamart and Dineout tabs show the sample catalog: the prototype spends its Swiggy calls on Food, where
+# Mess Shield and Attendance live. The badge rewards they show (Instamart coupon, Dineout cash) are real app data.
+@app.get("/api/instamart/products")
+def instamart_products(q: str = Query("", max_length=60), sid: str = Depends(student_id)):
+    return {"items": simulator.call_tool("instamart", "search_products", {"query": q}, "sample")["data"]["products"], "sample": True}
+
+
+@app.get("/api/dineout/restaurants")
+def dineout_restaurants(q: str = Query("", max_length=60), sid: str = Depends(student_id)):
+    return {"items": simulator.call_tool("dineout", "search_restaurants_dineout", {"query": q}, "sample")["data"]["restaurants"],
+            "sample": True}
 
 
 @app.get("/api/mcp/addresses")
@@ -473,7 +500,6 @@ def mcp_set_address(body: AddressIn):
         raise Invalid("Addresses are only used with a real Swiggy account.")
     if body.id not in {a["id"] for a in swiggy.saved_addresses()}:
         raise Invalid("That address isn't saved on this Swiggy account.")
-    db.kv_set("swiggy_address_id", body.id)
-    swiggy.clear_cache()  # results and prices depend on the address (the address list is re-read once)
+    db.kv_set("swiggy_address_id", body.id)  # saved results are keyed by address, so nothing needs clearing
     return mcp_addresses()
 

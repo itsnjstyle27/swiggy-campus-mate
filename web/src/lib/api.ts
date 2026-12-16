@@ -38,6 +38,11 @@ export async function api<T = any>(path: string, init: RequestInit & { json?: un
   } catch {
     throw new ApiError("Can't reach the server. Is the backend running on port 8000?", 0)
   }
+  const source = res.headers.get('X-Swiggy-Source')
+  if (source) {
+    const savedAt = Number(res.headers.get('X-Swiggy-Saved-At')) || null
+    window.dispatchEvent(new CustomEvent('ms:source', { detail: { source, savedAt } }))
+  }
   const text = await res.text()
   const data = text ? safeJson(text) : null
   if (!res.ok) {

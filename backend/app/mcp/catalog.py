@@ -135,14 +135,31 @@ for rid, items in M.items():
 ITEM_BY_ID = {i["id"]: i for i in ITEMS}
 
 DINEOUT = [
-    {"id": "d1", "name": "The Courtyard Cafe", "offer": "Flat 20% off + ₹100 Dineout cash eligible", "distanceKm": 2.3, "avgRating": 4.4},
-    {"id": "d2", "name": "Barbeque Terrace", "offer": "15% off on pre-booked tables", "distanceKm": 3.1, "avgRating": 4.3},
-    {"id": "d3", "name": "Udupi Garden", "offer": "Student deal: 2 thalis for ₹299", "distanceKm": 1.6, "avgRating": 4.2},
+    {"id": "d1", "name": "The Courtyard Cafe", "cuisines": ["Cafe", "Continental"], "offer": "Flat 20% off the bill",
+     "costForTwo": 600, "distanceKm": 2.3, "avgRating": 4.4, "cash_ok": True},
+    {"id": "d2", "name": "Barbeque Terrace", "cuisines": ["BBQ", "North Indian"], "offer": "15% off pre-booked tables",
+     "costForTwo": 1100, "distanceKm": 3.1, "avgRating": 4.3, "cash_ok": True},
+    {"id": "d3", "name": "Udupi Garden", "cuisines": ["South Indian"], "offer": "Student deal: 2 thalis for ₹299",
+     "costForTwo": 350, "distanceKm": 1.6, "avgRating": 4.2, "cash_ok": True},
+    {"id": "d4", "name": "Momo Street Social", "cuisines": ["Tibetan", "Chinese"], "offer": "1+1 on momo platters, Mon–Thu",
+     "costForTwo": 450, "distanceKm": 1.2, "avgRating": 4.1, "cash_ok": True},
+    {"id": "d5", "name": "Third Wave Corner", "cuisines": ["Cafe", "Desserts"], "offer": "10% off + free cookie for students",
+     "costForTwo": 500, "distanceKm": 0.9, "avgRating": 4.5, "cash_ok": True},
+    {"id": "d6", "name": "Punjab Da Dhaba", "cuisines": ["North Indian"], "offer": "Group of 4+: 25% off",
+     "costForTwo": 700, "distanceKm": 2.8, "avgRating": 4.0, "cash_ok": False},
 ]
 
 INSTAMART = [
-    {"id": "i1", "name": "Maggi 2-Minute Noodles (Pack of 4)", "price": 64},
-    {"id": "i2", "name": "Amul Kool Cafe 200 ml", "price": 40},
-    {"id": "i3", "name": "Too Yumm Multigrain Chips", "price": 30},
-    {"id": "i4", "name": "Bournvita 500 g", "price": 245},
+    {"id": "i1", "name": "Maggi 2-Minute Noodles", "unit": "Pack of 4", "price": 64, "category": "Late-night"},
+    {"id": "i2", "name": "Amul Kool Cafe", "unit": "200 ml", "price": 40, "category": "Drinks"},
+    {"id": "i3", "name": "Too Yumm Multigrain Chips", "unit": "54 g", "price": 30, "category": "Late-night"},
+    {"id": "i4", "name": "Bournvita", "unit": "500 g", "price": 245, "category": "Breakfast"},
+    {"id": "i5", "name": "Instant Poha Cup", "unit": "80 g", "price": 45, "category": "Breakfast"},
+    {"id": "i6", "name": "Red Bull Energy Drink", "unit": "250 ml", "price": 125, "category": "Exam week"},
+    {"id": "i7", "name": "Classmate Notebook", "unit": "172 pages", "price": 60, "category": "Exam week"},
+    {"id": "i8", "name": "Bananas", "unit": "6 pcs", "price": 48, "category": "Fresh"},
+    {"id": "i9", "name": "Greek Yoghurt", "unit": "100 g", "price": 55, "category": "Fresh"},
+    {"id": "i10", "name": "Dark Fantasy Choco Fills", "unit": "75 g", "price": 40, "category": "Late-night"},
+    {"id": "i11", "name": "Cold Coffee Can", "unit": "180 ml", "price": 70, "category": "Drinks"},
+    {"id": "i12", "name": "Detergent Sachets", "unit": "Pack of 10", "price": 50, "category": "Hostel room"},
 ]
