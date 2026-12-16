@@ -2,16 +2,23 @@
 
 import Link from 'next/link'
 
-import { AlertTriangle, ArrowRight, Clock, ShieldCheck, Star } from 'lucide-react'
+import { AlertTriangle, ArrowRight, Clock, ShieldCheck, Star, Trophy, Wallet } from 'lucide-react'
 
 import { BadgeCelebration, BadgeIcon, WeekDots } from '@/components/app/attendance-bits'
 import { MealRow } from '@/components/app/meal-row'
+import { NewTag } from '@/components/app/promo'
 import { Empty, ErrorBlock, LoadingBlock, SectionTitle } from '@/components/app/states'
 import { Button } from '@/components/ui/button'
 import { deadline, relative } from '@/lib/format'
 import { useApi } from '@/lib/use-api'
 
-export default function Home() {
+const LINKS = [
+  { href: '/app/mess-shield', label: 'Mess Shield', sub: 'Plan the week', icon: ShieldCheck },
+  { href: '/app/attendance', label: 'Register', sub: 'Streak & Backlog', icon: Trophy },
+  { href: '/app/wallet', label: 'Wallet', sub: 'Meal money', icon: Wallet }
+]
+
+export default function Campus() {
   const att = useApi<any>('/attendance')
   const week = useApi<any>('/mess-shield/week?which=this')
   const upcoming = useApi<any[]>('/mess-shield/upcoming')
@@ -29,6 +36,29 @@ export default function Home() {
   return (
     <div className='space-y-6'>
       <BadgeCelebration rewards={a.rewards} />
+
+      <header>
+        <p className='flex items-center gap-2'>
+          <NewTag>NEW ON SWIGGY</NewTag>
+          <span className='text-muted-foreground text-xs font-semibold'>For hostel students</span>
+        </p>
+        <h1 className='mt-1.5 text-2xl font-extrabold tracking-tight'>Campus</h1>
+        <p className='text-muted-foreground text-sm'>Skip bad mess meals, keep a weekly streak, earn Instamart and Dineout rewards.</p>
+      </header>
+
+      <nav aria-label='Campus' className='grid grid-cols-3 gap-2'>
+        {LINKS.map(l => (
+          <Link key={l.href} href={l.href} className='bg-card hover:border-primary/40 flex flex-col items-start gap-2 rounded-2xl border p-3 transition-colors'>
+            <span className='bg-accent text-primary grid size-9 place-items-center rounded-xl'>
+              <l.icon className='size-[18px]' />
+            </span>
+            <span>
+              <span className='block text-[13px] leading-tight font-bold'>{l.label}</span>
+              <span className='text-muted-foreground block text-[11px]'>{l.sub}</span>
+            </span>
+          </Link>
+        ))}
+      </nav>
 
       {a.at_risk && (
         <Link href='/app/attendance#save' className='border-warning/40 bg-warning/10 flex items-start gap-3 rounded-2xl border p-3.5'>
