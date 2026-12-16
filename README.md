@@ -43,6 +43,12 @@ Without credentials the app still works: copy last week's menu or type it in.
 
 By default a local simulator mirrors the Swiggy Food / Dineout / Instamart MCP tools. To use the real servers (Swiggy Builders Club access needed), set `SWIGGY_MCP_MODE=live` in `backend/.env`, restart, and connect an account from **Ops console → Swiggy MCP** (OAuth 2.1 with PKCE). Carts are capped at ₹1,000 as the Builders Club requires. Paid Backlog placements aren't part of the MCP, so list their restaurant ids in `SWIGGY_SPONSORED_IDS`.
 
+What live mode does with a real account:
+
+- **Delivery address.** Swiggy prices everything for a saved address. The app uses the account's default and lets you pick another (by its tag, e.g. "Hostel") on the Swiggy MCP page. Street addresses aren't shown or logged.
+- **Read and price only.** The client refuses `place_food_order`, payment, booking and address-editing tools, so nothing is ordered or paid. Every cart it fills to check a price is emptied straight away.
+- **Fewer calls.** Mess Shield and the Backlog list use one dish search per query (`search_menu` names each dish's restaurant, distance and rating), calls are spaced out, and results are cached for 10 minutes. Swiggy rate-limits bursts; when it does, the app says so and asks you to wait.
+
 ## Tests
 
 ```powershell
@@ -50,7 +56,7 @@ cd backend
 python -m pytest -q
 ```
 
-36 tests: the streak engine against the PDF's Riya example, Proxy and Backlog edge cases, pricing, cut-offs, recommender rules, forecast maths, the MCP simulator protocol, and the Backlog and booking flows through Swiggy MCP. They run on a throwaway database.
+38 tests: the streak engine against the PDF's Riya example, Proxy and Backlog edge cases, pricing, cut-offs, recommender rules, forecast maths, the MCP simulator protocol, and the Backlog and booking flows through Swiggy MCP. They run on a throwaway database.
 
 ## How it is built
 

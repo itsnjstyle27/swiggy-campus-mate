@@ -99,3 +99,24 @@ def test_booking_refused_when_swiggy_price_changed(food, monkeypatch):
     with pytest.raises(students.Invalid, match="now costs ₹400 on Swiggy"):
         mess_shield.subscribe("arjun", "next", [{"key": meal["key"], "item_id": item_id}])
     assert len(mess_shield.week_view("arjun", "next")["plan"]) == before  # nothing booked, nothing charged
+
+
+def test_live_client_refuses_order_and_payment_tools():
+    """On a real account the app may search and price a cart, never order, pay or edit addresses."""
+    from app.mcp.client import McpClient, McpError
+
+    live = McpClient("food", "https://mcp.example.invalid/food", mode="live", token_provider=lambda: "t")
+    for tool in ("place_food_order", "confirm_order", "check_payment_status", "create_address", "delete_address", "checkout"):
+        with pytest.raises(McpError, match="blocked"):
+            live.call(tool, {})
+
+
+def test_live_shapes_unwrap_top_level_and_null_data():
+    from app.services import swiggy
+
+    assert swiggy.data_of({"restaurants": [1]}) == {"restaurants": [1]}       # live: results at the top level
+    assert swiggy.data_of({"data": {"items": [2]}}) == {"items": [2]}        # simulator: wrapped in data
+    assert swiggy.data_of({"statusCode": 0, "data": None})["statusCode"] == 0  # empty live cart
+    view = {"items": [{"menu_item_id": 155, "subtotal": 120}], "pricing": {"item_total": 120}}
+    line = swiggy.cart_line(view, "155")                                       # live ids are ints; ours are strings
+    assert line and swiggy.line_price(line, view) == 120
