@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.venv/
+
+# Local data: SQLite database and the trained model (both rebuilt on startup)
+backend/data/
+
+# Secrets
+.env
+backend/.env
+
+# Node / Next.js
+web/node_modules/
+web/.next/
+web/next-env.d.ts
+*.tsbuildinfo
+
+# Local tooling
+.claude/
+
+# The source business-model PDF stays private (it says nothing goes public without Swiggy's approval)
+*.pdf
