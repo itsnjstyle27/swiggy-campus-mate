@@ -145,16 +145,20 @@ def week_view(sid: str, which: str = "this") -> dict:
 
 
 # ------------------------------------------------------------------ suggestions (Food MCP)
+LIVE_SUGGEST_QUERIES = 4
+
+
 def _is_partner(rid: str, rest: dict) -> bool:
     if settings.mcp_mode == "live":
         return float(rest.get("distanceKm", 99)) <= rules.PARTNER_RADIUS_KM
     return rid in catalog.PARTNER_IDS
 
 
-def _confirm_dish(c: dict, badge_pct: float) -> tuple[float, float]:
+def _confirm_dish(c: dict, badge_pct: float) -> tuple[float, float, bool]:
     """Put the dish in a Swiggy cart before any money moves: it must still be on the menu and in stock.
 
-    Returns (menu price as Swiggy prices it now, final price for the student).
+    Returns (menu price as Swiggy prices it now, final price for the student, confirmed by Swiggy).
+    When Swiggy is busy the saved price is used and the meal is re-checked before its cut-off (confirmed=False).
     """
     view = swiggy.price_cart(c["restaurant_id"], [{"menu_item_id": c["item_id"], "quantity": 1}])
     line = swiggy.cart_line(view, c["item_id"])
@@ -167,7 +171,7 @@ def _confirm_dish(c: dict, badge_pct: float) -> tuple[float, float]:
     if not rules.MESS_SHIELD_PRICE_MIN_RS <= after_partner <= rules.MESS_SHIELD_PRICE_MAX_RS:
         raise Invalid(f"{c['name']} now costs ₹{menu_price:g} on Swiggy, outside Mess Shield's "
                       f"₹{rules.MESS_SHIELD_PRICE_MIN_RS}–{rules.MESS_SHIELD_PRICE_MAX_RS}. Pick another dish.")
-    return menu_price, price
+    return menu_price, price, not view.get("estimated")
 
 
 def suggest(sid: str, which: str, meal_keys: list[str] | None = None) -> dict:
@@ -190,6 +194,8 @@ def suggest(sid: str, which: str, meal_keys: list[str] | None = None) -> dict:
     restaurants: dict[str, dict] = {}
     dishes: dict[str, dict] = {}
     calls = 0
+    if settings.mcp_mode == "live":
+        queries = queries[:LIVE_SUGGEST_QUERIES]  # each is one Swiggy call; saved for 6 hours after
     for q in queries:
         if settings.mcp_mode == "live":
             # Swiggy's restaurant search returns no dishes; its dish search carries each dish's restaurant,
@@ -293,6 +299,7 @@ def subscribe(sid: str, which: str, selections: list[dict]) -> dict:
         raise Invalid(f"Mess Shield replaces up to {rules.MAX_SHIELDED_MEALS_PER_WEEK} meals a week.")
     badge_pct = attendance.badge_discount_pct(sid)
     rows, total = [], 0.0
+    n_confirmed = 0
     for sel in selections:
         key, item_id = sel.get("key"), sel.get("item_id")
         m = by_key.get(key)
@@ -311,7 +318,8 @@ def subscribe(sid: str, which: str, selections: list[dict]) -> dict:
         slot = sel.get("slot") or rules.DEFAULT_SLOT_FOR_MEAL[m["meal"]]
         if slot not in rules.SLOT_BY_KEY or rules.SLOT_BY_KEY[slot].meal != m["meal"]:
             raise Invalid("Pick a valid drop slot.")
-        menu_price, price = _confirm_dish(c, badge_pct)
+        menu_price, price, confirmed = _confirm_dish(c, badge_pct)
+        n_confirmed += confirmed
         total += price
         day = int(key.split("-")[0])
         rows.append((ws + timedelta(days=day), m["meal"], slot, c, menu_price, price, m.get("reasons", [])))
@@ -330,7 +338,7 @@ def subscribe(sid: str, which: str, selections: list[dict]) -> dict:
                          (pid, sid, d.isoformat(), meal, slot, c["restaurant_id"], c["restaurant_name"], c["item_id"], c["name"],
                           int(c["is_veg"]), menu_price, price, badge_pct, json.dumps(reasons), now.isoformat()))
     return {"week": week_view(sid, which), "wallet": wallet(sid), "booked": len(rows), "total_rs": total,
-            "confirmed_with_swiggy": len(rows)}
+            "confirmed_with_swiggy": n_confirmed}
 
 
 def _own_meal(sid: str, meal_id: int) -> dict:
@@ -355,7 +363,7 @@ def change_meal(sid: str, meal_id: int, action: str, item_id: str | None = None,
             swap_to = _candidates.get((sid, week_start(d).isoformat()), {}).get(item_id or "")
         if not swap_to:
             raise Invalid("Refresh suggestions and pick again.")
-        swap_menu_price, swap_price = _confirm_dish(swap_to, m["badge_pct"])
+        swap_menu_price, swap_price, _ = _confirm_dish(swap_to, m["badge_pct"])
     if action == "unskip" and status == "skipped" and wallet(sid)["available_rs"] < m["price_rs"]:
         raise Invalid(f"Add ₹{int(m['price_rs'] - wallet(sid)['available_rs'] + 0.999)} to your wallet to bring this meal back.")
     with db.tx() as c:

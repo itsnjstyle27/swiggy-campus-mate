@@ -21,8 +21,7 @@ def search(query: str, veg: bool = False) -> dict:
     q = query.strip()
     if not q:
         raise Invalid("Type a dish or restaurant.")
-    data = mcp.get("food").call("search_menu", {"query": q[:60], **mcp.location_args(), **({"vegFilter": 1} if veg else {})})
-    items = swiggy.data_of(data).get("items", [])
+    items = swiggy.search_menu(q, veg).get("items", [])
     return {"items": items[:20], "mode": mcp.get("food").mode}
 
 
@@ -62,4 +61,4 @@ def place(sid: str, restaurant_id: str, items: list[dict], purpose: str = "regul
                                                purpose))
     counts = purpose == "regular" and order_value >= rules.QUALIFYING_MIN_ORDER_RS
     return {"restaurant": rest, "to_pay": to_pay, "order_value": order_value, "pricing": pricing, "counts": counts, "purpose": purpose,
-            "simulated": True, "attendance": attendance.register(sid)}
+            "simulated": True, "estimated": bool(view.get("estimated")), "attendance": attendance.register(sid)}

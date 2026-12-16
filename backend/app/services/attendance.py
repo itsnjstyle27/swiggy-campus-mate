@@ -290,7 +290,7 @@ def backlog_restaurants(sid: str) -> list[dict]:
     return out
 
 
-LIVE_BACKLOG_QUERIES = 5
+LIVE_BACKLOG_QUERIES = 3  # one Swiggy call each, saved for 6 hours
 
 
 def _backlog_from_dish_search(s: dict, tried: set[str]) -> list[dict]:
