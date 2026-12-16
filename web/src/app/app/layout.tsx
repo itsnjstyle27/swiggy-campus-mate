@@ -5,22 +5,23 @@ import { useEffect, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 
-import { CalendarClock, Home, ShieldCheck, ShoppingBag, Trophy, Wallet } from 'lucide-react'
+import { CalendarClock, ChevronDown, Home, MapPin, ShieldCheck, ShoppingBasket, Soup, UtensilsCrossed } from 'lucide-react'
 
-import { BrandMark } from '@/components/app/brand'
 import { DemoPanel } from '@/components/app/demo-panel'
+import { SourceBanner } from '@/components/app/promo'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { getStudentId } from '@/lib/api'
 import { useApi } from '@/lib/use-api'
 import { ErrorBlock, LoadingBlock } from '@/components/app/states'
 import { cn } from '@/lib/utils'
 
+// Swiggy's own tabs, plus Campus: the one place Mess Shield and Attendance are added to the app.
 const NAV = [
-  { href: '/app', label: 'Home', icon: Home },
-  { href: '/app/mess-shield', label: 'Mess Shield', icon: ShieldCheck },
-  { href: '/app/attendance', label: 'Attendance', icon: Trophy },
-  { href: '/app/order', label: 'Order', icon: ShoppingBag },
-  { href: '/app/wallet', label: 'Wallet', icon: Wallet }
+  { href: '/app', label: 'Swiggy', icon: Home, match: ['/app'] },
+  { href: '/app/order', label: 'Food', icon: UtensilsCrossed, match: ['/app/order'] },
+  { href: '/app/instamart', label: 'Instamart', icon: ShoppingBasket, match: ['/app/instamart'] },
+  { href: '/app/dineout', label: 'Dineout', icon: Soup, match: ['/app/dineout'] },
+  { href: '/app/campus', label: 'Campus', icon: ShieldCheck, match: ['/app/campus', '/app/mess-shield', '/app/attendance', '/app/wallet'], isNew: true }
 ]
 
 const OPEN_ROUTES = ['/app/start', '/app/onboarding']
@@ -65,14 +66,13 @@ export default function StudentLayout({ children }: { children: ReactNode }) {
       >
         {!bare && (
           <header className='bg-card/90 sticky top-0 z-30 flex items-center gap-3 border-b px-4 py-3 backdrop-blur'>
-            <Link href='/app' aria-label='Home'>
-              <BrandMark />
-            </Link>
-            <Link href='/app/profile' className='min-w-0 flex-1'>
-              <p className='truncate text-[15px] leading-tight font-bold'>{me.data ? `Hi, ${me.data.name.split(' ')[0]}` : ' '}</p>
-              <p className='text-muted-foreground truncate text-xs'>
-                {me.data ? `${me.data.hostel_name} · ${me.data.hostel_gate}` : ' '}
+            <Link href='/app/profile' className='min-w-0 flex-1' aria-label='Delivery location and profile'>
+              <p className='flex items-center gap-1 text-[15px] leading-tight font-extrabold'>
+                <MapPin className='text-primary size-[18px] shrink-0' strokeWidth={2.4} fill='currentColor' stroke='white' />
+                <span className='truncate'>{me.data ? me.data.hostel_name : ' '}</span>
+                <ChevronDown className='size-4 shrink-0' />
               </p>
+              <p className='text-muted-foreground truncate pl-[22px] text-xs'>{me.data ? `Drops at ${me.data.hostel_gate}` : ' '}</p>
             </Link>
             <button
               type='button'
@@ -82,8 +82,16 @@ export default function StudentLayout({ children }: { children: ReactNode }) {
             >
               <CalendarClock className='text-primary size-3.5' /> Demo
             </button>
+            <Link
+              href='/app/profile'
+              aria-label='Profile'
+              className='bg-accent text-primary grid size-9 shrink-0 place-items-center rounded-full text-sm font-extrabold'
+            >
+              {me.data ? me.data.name.slice(0, 1).toUpperCase() : ''}
+            </Link>
           </header>
         )}
+        {!bare && <SourceBanner />}
 
         <main className={cn('flex-1 px-4 pt-4 lg:overflow-y-auto', bare ? 'pb-8' : 'pb-28')}>
           {bare || (ready && sid && me.data?.onboarded) ? (
@@ -101,7 +109,7 @@ export default function StudentLayout({ children }: { children: ReactNode }) {
             className='bg-card/95 fixed inset-x-0 bottom-0 z-30 mx-auto grid max-w-[440px] grid-cols-5 border-t pb-[env(safe-area-inset-bottom)] backdrop-blur lg:absolute'
           >
             {NAV.map(n => {
-              const active = n.href === '/app' ? path === '/app' : path.startsWith(n.href)
+              const active = n.href === '/app' ? path === '/app' : n.match.some(m => path.startsWith(m))
               return (
                 <Link
                   key={n.href}
@@ -112,7 +120,10 @@ export default function StudentLayout({ children }: { children: ReactNode }) {
                     active ? 'text-primary' : 'text-muted-foreground hover:text-foreground'
                   )}
                 >
-                  <n.icon className='size-5' strokeWidth={active ? 2.4 : 2} />
+                  <span className='relative'>
+                    <n.icon className='size-5' strokeWidth={active ? 2.4 : 2} />
+                    {n.isNew && <span className='bg-primary ring-card absolute -top-0.5 -right-1 size-2 rounded-full ring-2' aria-hidden />}
+                  </span>
                   {n.label}
                 </Link>
               )
