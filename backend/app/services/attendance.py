@@ -9,9 +9,11 @@ import secrets
 from datetime import date, datetime, timedelta
 
 from .. import clock, db
+from ..config import settings
 from ..domain import attendance as engine
 from ..domain import rules
 from ..domain.timeutil import drop_time, week_end_exclusive, week_start
+from ..ml import recommender
 from . import students, swiggy
 from .students import Invalid
 
@@ -262,6 +264,8 @@ def backlog_restaurants(sid: str) -> list[dict]:
     """Never-tried restaurants with a qualifying dish, found through Swiggy Food MCP. Paid placements come first."""
     s = students.get(sid)
     tried = tried_restaurants(sid)
+    if settings.mcp_mode == "live":
+        return _backlog_from_dish_search(s, tried)
     queries = list(dict.fromkeys([c.lower() for c in s["cuisines"]] + list(BACKLOG_QUERIES)))[:MAX_BACKLOG_QUERIES]
     found: dict[str, dict] = {}
     for q in queries:
@@ -283,6 +287,29 @@ def backlog_restaurants(sid: str) -> list[dict]:
         out.append({"id": r["id"], "name": r.get("name", r["id"]), "cuisines": r.get("cuisines", []),
                     "rating": r.get("avgRating"), "distance_km": r.get("distanceKm"), "sponsored": swiggy.is_sponsored(r["id"]),
                     "items": [{"id": i["id"], "name": i["name"], "price": i["price"], "is_veg": bool(i.get("isVeg"))} for i in items[:3]]})
+    return out
+
+
+LIVE_BACKLOG_QUERIES = 5
+
+
+def _backlog_from_dish_search(s: dict, tried: set[str]) -> list[dict]:
+    """Live mode: one dish search per query. Each dish names its restaurant, distance and rating,
+    so no menu calls are needed (Swiggy rate-limits bursts)."""
+    by_rest: dict[str, dict] = {}
+    for q in recommender.queries_for(s["cuisines"], "dinner")[:LIVE_BACKLOG_QUERIES]:
+        for d in swiggy.search_dishes(q, s["veg"]):
+            rid = d["restaurantId"]
+            if rid in tried or not d.get("inStock", 1) or (d["price"] or 0) < rules.QUALIFYING_MIN_ORDER_RS:
+                continue
+            if s["veg"] and not d["isVeg"]:
+                continue
+            r = by_rest.setdefault(rid, {"id": rid, "name": d["restaurantName"] or rid, "cuisines": [], "rating": d["restaurantRating"],
+                                         "distance_km": d["distanceKm"], "sponsored": swiggy.is_sponsored(rid), "items": {}})
+            r["items"][d["id"]] = {"id": d["id"], "name": d["name"], "price": d["price"], "is_veg": d["isVeg"]}
+    out = sorted(by_rest.values(), key=lambda r: (not r["sponsored"], -(r["rating"] or 0)))[:MAX_BACKLOG_RESTAURANTS]
+    for r in out:
+        r["items"] = sorted(r["items"].values(), key=lambda i: i["price"])[:3]
     return out
 
 

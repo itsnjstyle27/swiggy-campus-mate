@@ -160,7 +160,7 @@ def _confirm_dish(c: dict, badge_pct: float) -> tuple[float, float]:
     line = swiggy.cart_line(view, c["item_id"])
     if not line or line.get("in_stock") is False:
         raise Invalid(f"{c['name']} from {c['restaurant_name']} isn't available right now. Refresh suggestions and pick again.")
-    menu_price = float(line.get("subtotal") or line.get("final_price") or (view.get("pricing") or {}).get("item_total") or 0)
+    menu_price = swiggy.line_price(line, view)
     if menu_price <= 0:
         raise Invalid(f"Swiggy couldn't price {c['name']}. Try another dish.")
     after_partner, price = recommender.price_for(menu_price, badge_pct)
@@ -191,11 +191,18 @@ def suggest(sid: str, which: str, meal_keys: list[str] | None = None) -> dict:
     dishes: dict[str, dict] = {}
     calls = 0
     for q in queries:
-        data = swiggy.search_restaurants(q)
-        calls += 1
-        for r in data.get("restaurants", []):
-            restaurants[r["id"]] = r
-        for d in data.get("dishes", []):
+        if settings.mcp_mode == "live":
+            # Swiggy's restaurant search returns no dishes; its dish search carries each dish's restaurant,
+            # distance and rating, so one call per query is enough (and keeps under the rate limit).
+            found = swiggy.search_dishes(q, s["veg"])
+            calls += 1
+        else:
+            data = swiggy.search_restaurants(q)
+            calls += 1
+            for r in data.get("restaurants", []):
+                restaurants[r["id"]] = r
+            found = data.get("dishes") or []
+        for d in found:
             dishes[d["id"]] = d
 
     badge_pct = attendance.badge_discount_pct(sid)
@@ -203,7 +210,8 @@ def suggest(sid: str, which: str, meal_keys: list[str] | None = None) -> dict:
     rejected: dict[str, int] = {}
     for d in dishes.values():
         rid = d.get("restaurantId")
-        rest = restaurants.get(rid) or {"id": rid, "avgRating": d.get("restaurantRating"), "distanceKm": 99}
+        rest = restaurants.get(rid) or {"id": rid, "name": d.get("restaurantName", ""), "avgRating": d.get("restaurantRating"),
+                                        "distanceKm": d["distanceKm"] if d.get("distanceKm") is not None else 99}
         if not _is_partner(rid, rest):
             rejected["not a Mess Shield partner"] = rejected.get("not a Mess Shield partner", 0) + 1
             continue
