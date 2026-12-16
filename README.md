@@ -41,7 +41,7 @@ Without credentials the app still works: copy last week's menu or type it in.
 
 ### Optional: real Swiggy MCP servers
 
-By default a local simulator mirrors the Swiggy Food / Dineout / Instamart MCP tools. To use the real servers (Swiggy Builders Club access needed), set `SWIGGY_MCP_MODE=live` in `backend/.env`, restart, and connect an account from **Ops console → Swiggy MCP** (OAuth 2.1 with PKCE). Carts are capped at ₹1,000 as the Builders Club requires.
+By default a local simulator mirrors the Swiggy Food / Dineout / Instamart MCP tools. To use the real servers (Swiggy Builders Club access needed), set `SWIGGY_MCP_MODE=live` in `backend/.env`, restart, and connect an account from **Ops console → Swiggy MCP** (OAuth 2.1 with PKCE). Carts are capped at ₹1,000 as the Builders Club requires. Paid Backlog placements aren't part of the MCP, so list their restaurant ids in `SWIGGY_SPONSORED_IDS`.
 
 ## Tests
 
@@ -50,7 +50,7 @@ cd backend
 python -m pytest -q
 ```
 
-32 tests: the streak engine against the PDF's Riya example, Proxy and Backlog edge cases, pricing, cut-offs, recommender rules, forecast maths and the MCP simulator protocol.
+36 tests: the streak engine against the PDF's Riya example, Proxy and Backlog edge cases, pricing, cut-offs, recommender rules, forecast maths, the MCP simulator protocol, and the Backlog and booking flows through Swiggy MCP. They run on a throwaway database.
 
 ## How it is built
 
@@ -63,6 +63,7 @@ python -m pytest -q
 | Forecast | `backend/app/ml/forecast.py`, `services/ops.py` | Poisson-binomial for booked meals + model-based new bookings, 80% intervals. |
 | Pilot analysis | `backend/app/ml/pilot.py` | Difference-in-differences with student bootstrap CIs, pre-trend check, stop rule. |
 | MCP client | `backend/app/mcp/` | Streamable HTTP JSON-RPC client, OAuth 2.1 PKCE, local simulator. |
+| Swiggy Food MCP use | `backend/app/services/swiggy.py` | Cached search and menus, one cart at a time. Used for Mess Shield suggestions, the Backlog list, ordering, and to confirm each Mess Shield booking (in stock, current price) before the wallet is charged. Orders are priced through Swiggy but not placed; payment is simulated. |
 | Web app | `web/` | Next.js 16 + the Saber UI components, Swiggy colours. |
 
 ### Data is simulated
