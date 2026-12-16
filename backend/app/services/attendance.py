@@ -12,8 +12,7 @@ from .. import clock, db
 from ..domain import attendance as engine
 from ..domain import rules
 from ..domain.timeutil import drop_time, week_end_exclusive, week_start
-from ..mcp import catalog
-from . import students
+from . import students, swiggy
 from .students import Invalid
 
 
@@ -253,19 +252,37 @@ def _require_at_risk(sid: str, now: datetime) -> engine.AttendanceState:
     return st
 
 
+# Searches used to find restaurants for a Backlog order: the student's cuisines first, then broad ones.
+BACKLOG_QUERIES = ("north indian", "south indian", "biryani", "chinese", "pizza", "momos", "street food", "fast food", "rolls")
+MAX_BACKLOG_QUERIES = 10
+MAX_BACKLOG_RESTAURANTS = 8
+
+
 def backlog_restaurants(sid: str) -> list[dict]:
+    """Never-tried restaurants with a qualifying dish, found through Swiggy Food MCP. Paid placements come first."""
+    s = students.get(sid)
     tried = tried_restaurants(sid)
+    queries = list(dict.fromkeys([c.lower() for c in s["cuisines"]] + list(BACKLOG_QUERIES)))[:MAX_BACKLOG_QUERIES]
+    found: dict[str, dict] = {}
+    for q in queries:
+        for r in swiggy.search_restaurants(q).get("restaurants", []):
+            rid = r.get("id")
+            if rid and rid not in tried and r.get("availabilityStatus", "OPEN") == "OPEN":
+                found.setdefault(rid, r)
+    ranked = sorted(found.values(), key=lambda r: (not swiggy.is_sponsored(r["id"]), -float(r.get("avgRating") or 0)))
     out = []
-    for r in catalog.RESTAURANTS:
-        if r["id"] in tried:
-            continue
-        items = [i for i in catalog.ITEMS if i["restaurantId"] == r["id"] and i["price"] >= rules.QUALIFYING_MIN_ORDER_RS]
+    for r in ranked:
+        if len(out) >= MAX_BACKLOG_RESTAURANTS:
+            break
+        items = [i for i in swiggy.menu_items(swiggy.restaurant_menu(r["id"]))
+                 if i.get("inStock", True) and float(i.get("price") or 0) >= rules.QUALIFYING_MIN_ORDER_RS
+                 and (i.get("isVeg") or not s["veg"])]
         if not items:
-            items = sorted([i for i in catalog.ITEMS if i["restaurantId"] == r["id"]], key=lambda i: -i["price"])[:1]
-        out.append({"id": r["id"], "name": r["name"], "cuisines": r["cuisines"], "rating": r["avgRating"],
-                    "distance_km": r["distanceKm"], "sponsored": r["sponsored"],
-                    "items": [{"id": i["id"], "name": i["name"], "price": i["price"], "is_veg": i["isVeg"]} for i in items[:3]]})
-    out.sort(key=lambda r: (not r["sponsored"], -r["rating"]))
+            continue  # nothing here would save the week in one dish
+        items.sort(key=lambda i: float(i["price"]))
+        out.append({"id": r["id"], "name": r.get("name", r["id"]), "cuisines": r.get("cuisines", []),
+                    "rating": r.get("avgRating"), "distance_km": r.get("distanceKm"), "sponsored": swiggy.is_sponsored(r["id"]),
+                    "items": [{"id": i["id"], "name": i["name"], "price": i["price"], "is_veg": bool(i.get("isVeg"))} for i in items[:3]]})
     return out
 
 
