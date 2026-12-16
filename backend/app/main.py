@@ -25,7 +25,7 @@ from .mcp import client as mcp
 from .mcp import oauth, simulator
 from .mcp.client import McpError
 from .ml import meal_model, pilot
-from .services import attendance, menus, mess_shield, ops, orders, students
+from .services import attendance, menus, mess_shield, ops, orders, students, swiggy
 from .services.students import Invalid, NotFound
 
 log = logging.getLogger("app")
@@ -450,5 +450,30 @@ def mcp_oauth_callback(code: str = "", state: str = "", error: str = ""):
 @app.post("/api/mcp/oauth/signout")
 def mcp_signout():
     oauth.sign_out()
+    db.kv_set("swiggy_address_id", None)  # another account has other addresses
+    swiggy.clear_cache()
     return {"ok": True}
+
+
+@app.get("/api/mcp/addresses")
+def mcp_addresses():
+    """Saved Swiggy addresses, so the ops console can pick where searches and carts are priced for."""
+    if settings.mcp_mode != "live":
+        return {"mode": settings.mcp_mode, "selected": None, "addresses": []}
+    return {"mode": "live", "selected": mcp.address_id(), "addresses": swiggy.saved_addresses()}
+
+
+class AddressIn(BaseModel):
+    id: str = Field(min_length=1, max_length=64)
+
+
+@app.post("/api/mcp/address")
+def mcp_set_address(body: AddressIn):
+    if settings.mcp_mode != "live":
+        raise Invalid("Addresses are only used with a real Swiggy account.")
+    if body.id not in {a["id"] for a in swiggy.saved_addresses()}:
+        raise Invalid("That address isn't saved on this Swiggy account.")
+    db.kv_set("swiggy_address_id", body.id)
+    swiggy.clear_cache()  # results and prices depend on the address (the address list is re-read once)
+    return mcp_addresses()
 

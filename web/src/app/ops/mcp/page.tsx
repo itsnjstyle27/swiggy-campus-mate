@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 
-import { CheckCircle2, PlugZap, XCircle } from 'lucide-react'
+import { CheckCircle2, MapPin, PlugZap, XCircle } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { ErrorBlock, LoadingBlock } from '@/components/app/states'
@@ -23,6 +23,17 @@ export default function McpPage() {
   const log = useApi<any[]>('/ops/mcp-log?limit=60')
   const s = status.data
   const live = s?.mode === 'live'
+  const addresses = useApi<any>(live && s?.connected ? '/mcp/addresses' : null)
+
+  const pickAddress = async (id: string) => {
+    try {
+      await api('/mcp/address', { method: 'POST', json: { id } })
+      toast.success('Searches and prices now use this address')
+      invalidate()
+    } catch (e) {
+      toast.error((e as Error).message)
+    }
+  }
 
   const signOut = async () => {
     try {
@@ -52,9 +63,38 @@ export default function McpPage() {
               </p>
               <p className='text-muted-foreground'>
                 {live
-                  ? 'Live mode: OAuth 2.1 with PKCE against mcp.swiggy.com. Prototype carts are capped at ₹1,000 and use cash on delivery.'
+                  ? 'Live mode: your Swiggy account, signed in with OAuth 2.1 and PKCE. The app searches, reads menus and prices a cart, then empties it. It never places orders or pays: those tools are blocked.'
                   : 'Simulated mode: no Swiggy account needed. Set SWIGGY_MCP_MODE=live on the backend to use the real servers.'}
               </p>
+              {live && s.connected && (
+                <div className='space-y-1.5'>
+                  <label htmlFor='mcp-address' className='flex items-center gap-1.5 font-semibold'>
+                    <MapPin className='size-4' /> Deliver to (your hostel gate)
+                  </label>
+                  {addresses.error ? (
+                    <ErrorBlock message={addresses.error.message} onRetry={addresses.reload} />
+                  ) : !addresses.data ? (
+                    <LoadingBlock rows={1} />
+                  ) : (
+                    <>
+                      <select
+                        id='mcp-address'
+                        className='bg-background h-10 w-full rounded-lg border px-2 text-sm'
+                        value={addresses.data.selected ?? ''}
+                        onChange={e => pickAddress(e.target.value)}
+                      >
+                        {addresses.data.addresses.map((a: any) => (
+                          <option key={a.id} value={a.id}>
+                            {a.label}
+                            {a.category && a.category !== a.label ? ` (${a.category})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                      <p className='text-muted-foreground text-xs'>Restaurants, menus and prices are for this address. The list shows your saved Swiggy address tags; street addresses stay out of the app.</p>
+                    </>
+                  )}
+                </div>
+              )}
               {live && s.expires_at && <p className='text-muted-foreground text-xs'>Token expires {dayTime(s.expires_at)}</p>}
               {live &&
                 (s.connected ? (
