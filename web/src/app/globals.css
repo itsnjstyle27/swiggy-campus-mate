@@ -1,0 +1,320 @@
+@import 'tailwindcss';
+@import './../styles/utils.css';
+@import 'tw-animate-css';
+@import 'shadcn/tailwind.css';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  /* Colors */
+  --color-brand: var(--brand);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-brand-foreground: var(--brand-foreground);
+  --color-light: var(--light);
+  --color-light-foreground: var(--light-foreground);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-jakarta);
+  --font-mono: var(--font-geist-mono);
+  --font-heading: var(--font-sans);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+
+  /* Radius */
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+
+  /* Spacing */
+  --spacing-container: 1280px;
+  --spacing-container-lg: 1536px;
+
+  /* Shadows */
+  --shadow-md: 0 4px 6px -1px var(--shadow), 0 2px 4px -2px var(--shadow);
+  --shadow-xl: 0 20px 25px -5px var(--shadow), 0 8px 10px -6px var(--shadow);
+  --shadow-2xl: 0 25px 50px -12px var(--shadow);
+  --shadow-mockup: -12px 16px 48px var(--shadow-strong);
+
+  /* Separators */
+  --line-width: 1px;
+
+  /* Animations */
+  --animate-heartbeat: heartbeat 2s infinite ease-in-out;
+  --animate-appear: appear 0.6s forwards ease-out;
+  --animate-appear-zoom: appear-zoom 0.6s forwards ease-out;
+
+  /* Breakpoints */
+  --breakpoint-xs: 30rem;
+
+  @keyframes appear {
+    0% {
+      opacity: 0;
+      transform: translateY(1rem);
+      filter: blur(0.5rem);
+    }
+    50% {
+      filter: blur(0);
+    }
+    100% {
+      opacity: 1;
+      transform: translateY(0);
+      filter: blur(0);
+    }
+  }
+
+  @keyframes appear-zoom {
+    0% {
+      opacity: 0;
+      transform: scale(0.5);
+    }
+    100% {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+
+  @keyframes heartbeat {
+    0% {
+      box-shadow: 0 0 0 0 var(--heartbeat-color, var(--primary));
+      transform: scale(1);
+    }
+    50% {
+      box-shadow: 0 0 0 6px transparent;
+      transform: scale(1.03);
+    }
+    100% {
+      box-shadow: 0 0 0 0 transparent;
+      transform: scale(1);
+    }
+  }
+}
+
+/* Swiggy palette on the Saber token system.
+   Swiggy orange #FF5200, ink #02060C, grey #676A6D, rating green #1BA672. */
+:root {
+  --brand: #ff5200;
+  --brand-foreground: #ff7a3d;
+  --success: #1ba672;
+  --success-foreground: #ffffff;
+  --warning: #f5a524;
+
+  --background: #f7f7f9;
+  --foreground: #02060c;
+  --card: #ffffff;
+  --chart-treated: #e84a00;
+  --chart-compare: #2f6db5;
+  --card-foreground: #02060c;
+  --popover: #ffffff;
+  --popover-foreground: #02060c;
+  --primary: #ff5200;
+  --primary-foreground: #ffffff;
+  --secondary: #f0f0f5;
+  --secondary-foreground: #02060c;
+  --muted: #f0f0f5;
+  --muted-foreground: #676a6d;
+  --accent: #fff1ea;
+  --accent-foreground: #c73e00;
+  --destructive: #e23744;
+  --destructive-foreground: #e23744;
+  --border: #e9e9eb;
+  --input: #e2e2e7;
+  --ring: #ff8a50;
+  --chart-1: #ff5200;
+  --chart-2: #1ba672;
+  --chart-3: #3d4152;
+  --chart-4: #f5a524;
+  --chart-5: #9aa0a6;
+  --radius: 0.875rem;
+  --sidebar: #ffffff;
+  --sidebar-foreground: #02060c;
+  --sidebar-primary: #ff5200;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #fff1ea;
+  --sidebar-accent-foreground: #c73e00;
+  --sidebar-border: #e9e9eb;
+  --sidebar-ring: #ff8a50;
+
+  --light: var(--brand);
+  --light-foreground: var(--brand-foreground);
+  --shadow: #02060c0d;
+  --shadow-strong: #02060c1a;
+}
+
+.dark {
+  --brand: #ff6a26;
+  --brand-foreground: #ff8a50;
+  --success: #2fc48a;
+  --success-foreground: #04130d;
+  --warning: #f5b33f;
+
+  --background: #0d0e12;
+  --foreground: #f4f4f6;
+  --card: #16171c;
+  --chart-treated: #f26a1f;
+  --chart-compare: #4a8fe0;
+  --card-foreground: #f4f4f6;
+  --popover: #16171c;
+  --popover-foreground: #f4f4f6;
+  --primary: #ff6a26;
+  --primary-foreground: #ffffff;
+  --secondary: #23252c;
+  --secondary-foreground: #f4f4f6;
+  --muted: #1f2026;
+  --muted-foreground: #a3a6ad;
+  --accent: #2a1a12;
+  --accent-foreground: #ff9a66;
+  --destructive: #ff5c68;
+  --destructive-foreground: #ff7a84;
+  --border: #2a2c33;
+  --input: #30323a;
+  --ring: #ff6a26;
+  --chart-1: #ff6a26;
+  --chart-2: #2fc48a;
+  --chart-3: #c7cad1;
+  --chart-4: #f5b33f;
+  --chart-5: #6b6f78;
+  --sidebar: #121318;
+  --sidebar-foreground: #f4f4f6;
+  --sidebar-primary: #ff6a26;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #2a1a12;
+  --sidebar-accent-foreground: #ff9a66;
+  --sidebar-border: #24262d;
+  --sidebar-ring: #ff6a26;
+
+  --light: var(--foreground);
+  --light-foreground: var(--foreground);
+  --shadow: #00000033;
+  --shadow-strong: #00000088;
+}
+
+.input-default {
+  @apply h-9;
+}
+.input-lg {
+  @apply h-10;
+}
+.input-sm {
+  @apply h-8;
+}
+.input-size-lg {
+  @apply size-10;
+}
+
+[data-slot='button'].h-10:not(.px-6),
+button[data-slot='button'].h-10:not(.px-6),
+[data-slot='dropdown-menu-trigger'].h-10:not(.px-6),
+[data-slot='dialog-trigger'].h-10:not(.px-6),
+[data-slot='dialog-close'].h-10:not(.px-6),
+[data-slot='popover-trigger'].h-10:not(.px-6),
+a[data-slot='button'].h-10:not(.px-6) {
+  @apply px-4;
+}
+
+[data-slot='button'].h-9:not(.px-6),
+button[data-slot='button'].h-9:not(.px-6),
+[data-slot='dropdown-menu-trigger'].h-9:not(.px-6),
+[data-slot='dialog-trigger'].h-9:not(.px-6),
+[data-slot='dialog-close'].h-9:not(.px-6),
+[data-slot='dropdown-menu-trigger'].h-9:not(.px-6),
+[data-slot='popover-trigger'].h-9:not(.px-6),
+a[data-slot='button'].h-9:not(.px-6) {
+  @apply px-3;
+}
+
+/* For native button elements and elements with role="button", e.g., button, checkbox, radio, switch etc. */
+button:not(:disabled),
+[role='checkbox']:not(:disabled),
+[role='radio']:not(:disabled),
+[role='switch']:not(:disabled),
+[role='button']:not(:disabled) {
+  cursor: pointer;
+}
+
+/* For labels associated with form controls */
+label[for],
+label:has([role='checkbox']):not(:disabled),
+label:has([role='radio']):not(:disabled),
+label:has([role='switch']):not(:disabled) {
+  cursor: pointer;
+}
+
+/* For slider component */
+[role='slider']:not([data-disabled]),
+[data-slot='slider-track']:not([data-disabled]),
+[data-slot='slider-thumb']:not([data-disabled]) {
+  cursor: pointer;
+}
+
+/* For components with menuitems, e.g., dropdown, context menu, etc. */
+[role='menuitem']:not(:disabled),
+[role='menuitemcheckbox']:not(:disabled),
+[role='menuitemradio']:not(:disabled) {
+  cursor: pointer !important;
+}
+
+/* For components with options, e.g., combobox, command, select etc. */
+[role='option']:not(:disabled),
+select[data-slot='native-select']:not(:disabled) {
+  cursor: pointer !important;
+}
+
+/* For number input spin buttons */
+input[type='number']::-webkit-inner-spin-button,
+input[type='number']::-webkit-outer-spin-button {
+  cursor: pointer;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  html {
+    @apply font-sans;
+  }
+}
+
+/* App-specific helpers */
+.tabular { font-variant-numeric: tabular-nums; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { scrollbar-width: none; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
