@@ -47,6 +47,17 @@ def _parse_body(resp: httpx.Response) -> dict:
     return resp.json()
 
 
+# Tools the app may call on a real Swiggy account: read-only lookups and the cart (filled, priced, then emptied).
+# Anything that places an order, pays, books a table or edits saved addresses is refused, whatever the caller asks.
+LIVE_ALLOWED_TOOLS = frozenset({
+    "get_addresses", "search_restaurants", "search_menu", "get_restaurant_menu",
+    "get_food_cart", "update_food_cart", "flush_food_cart", "fetch_food_coupons",
+    "search_restaurants_dineout", "get_restaurant_details", "search_products",
+})
+SIM_ADDRESS_ID = "campus-gate"
+LIVE_MIN_GAP_S = 0.4  # at most ~2.5 calls a second to a real account
+
+
 class McpClient:
     def __init__(self, server: str, url: str, *, mode: str, http: Any = None, token_provider=None):
         self.server, self.url, self.mode = server, url, mode
@@ -55,6 +66,7 @@ class McpClient:
         self._session: str | None = None
         self._ids = 0
         self._lock = threading.Lock()
+        self._last_post = 0.0
 
     def _headers(self) -> dict[str, str]:
         h = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
@@ -69,7 +81,22 @@ class McpClient:
         return h
 
     def _post(self, payload: dict) -> httpx.Response:
+        if self.mode == "live":  # space calls out: Swiggy rate-limits bursts
+            gap = LIVE_MIN_GAP_S - (time.monotonic() - self._last_post)
+            if gap > 0:
+                time.sleep(gap)
         resp = self._http.post(self.url, json=payload, headers=self._headers())
+        self._last_post = time.monotonic()
+        if resp.status_code == 429:  # rate-limited: wait as asked (briefly), then try once more
+            try:
+                wait = float(resp.headers.get("retry-after", 2))
+            except ValueError:
+                wait = 2.0
+            time.sleep(min(max(wait, 1.0), 8.0))
+            resp = self._http.post(self.url, json=payload, headers=self._headers())
+            self._last_post = time.monotonic()
+            if resp.status_code == 429:
+                raise McpError("Swiggy is limiting requests right now. Wait a minute and try again.")
         if resp.status_code in (401, 419):
             raise McpError("Swiggy MCP session expired. Sign in again.", auth=True)
         if resp.status_code >= 400 and resp.status_code != 202:
@@ -100,6 +127,8 @@ class McpClient:
             return self._rpc("tools/list").get("tools", [])
 
     def call(self, tool: str, args: dict) -> dict:
+        if self.mode == "live" and tool not in LIVE_ALLOWED_TOOLS:
+            raise McpError(f"{tool} is blocked: this prototype never orders, pays, books or changes your Swiggy account.")
         t0 = time.perf_counter()
         ok, summary = False, ""
         try:
@@ -132,7 +161,7 @@ class McpClient:
             raise
         finally:
             ms = int((time.perf_counter() - t0) * 1000)
-            safe_args = {k: v for k, v in args.items() if k not in ("latitude", "longitude")}
+            safe_args = {k: v for k, v in args.items() if k not in ("latitude", "longitude", "addressId")}
             try:
                 with db.tx() as c:
                     c.execute("INSERT INTO mcp_calls(at, mode, server, tool, args, ok, ms, summary) VALUES (?,?,?,?,?,?,?,?)",
@@ -174,5 +203,22 @@ def get(server: str) -> McpClient:
         return _clients[key]
 
 
+def address_id() -> str:
+    """The Swiggy delivery address the app uses: the one picked in the ops console, else Swiggy's default."""
+    if settings.mcp_mode != "live":
+        return SIM_ADDRESS_ID
+    aid = db.kv_get("swiggy_address_id")
+    if not aid:
+        res = get("food").call("get_addresses", {"pageSize": 20})
+        aid = (res.get("resolution") or {}).get("defaultAddressId") or next((a.get("id") for a in res.get("addresses", [])), None)
+        if not aid:
+            raise McpError("Add a delivery address in the Swiggy app first.")
+        db.kv_set("swiggy_address_id", aid)
+    return aid
+
+
 def location_args() -> dict:
+    """Where to search: the chosen saved address on a real account, the campus coordinates in the simulator."""
+    if settings.mcp_mode == "live":
+        return {"addressId": address_id()}
     return {"latitude": settings.campus_lat, "longitude": settings.campus_lng}
