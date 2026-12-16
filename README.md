@@ -27,6 +27,8 @@ npm run dev
 Open http://localhost:3000. Pick a demo student (Riya is the PDF's example), or open the ops console at http://localhost:3000/ops.
 The first backend start seeds the database and trains the menu model (about 15 seconds); later starts are instant.
 
+**The student app looks like Swiggy's.** Its tabs are Swiggy, Food, Instamart and Dineout, as students already know them, plus one new tab, **Campus**, where Mess Shield and Attendance live. The features are also promoted inside Swiggy's own surfaces: a Campus tile and banners on Home, a streak nudge, "Counts for streak" tags and a Mess Shield card in Food results, and badge rewards on Instamart (Bronze coupon) and Dineout (Silver and Gold cash).
+
 **Demo controls** (right side on desktop, "Demo" button on a phone) move the simulated campus clock forward (+3 hours, 8:30 pm, tomorrow, next Monday) so you can watch cut-offs lock meals, deliveries count toward the week, and streaks roll over. "Reset demo" rebuilds the data.
 
 ### Optional: read menu photos with Claude
@@ -47,7 +49,8 @@ What live mode does with a real account:
 
 - **Delivery address.** Swiggy prices everything for a saved address. The app uses the account's default and lets you pick another (by its tag, e.g. "Hostel") on the Swiggy MCP page. Street addresses aren't shown or logged.
 - **Read and price only.** The client refuses `place_food_order`, payment, booking and address-editing tools, so nothing is ordered or paid. Every cart it fills to check a price is emptied straight away.
-- **Fewer calls.** Mess Shield and the Backlog list use one dish search per query (`search_menu` names each dish's restaurant, distance and rating), calls are spaced out, and results are cached for 10 minutes. Swiggy rate-limits bursts; when it does, the app says so and asks you to wait.
+- **Few calls.** Mess Shield uses at most 4 dish searches and the Backlog list 3 (`search_menu` names each dish's restaurant, distance and rating, so no menu calls are needed). Calls are spaced out, and every result is saved in SQLite and reused for 6 hours, across restarts. Instamart and Dineout tabs use sample data and cost no calls.
+- **Fallback.** When Swiggy rate-limits or is down, calls pause for 10 minutes (2 for an outage). Screens show the last saved result, however old, or the sample catalog if nothing is saved, under a plain "Swiggy is busy" notice. Carts are priced from saved prices and marked estimated. The ops page shows the pause and how many results are saved.
 
 ## Tests
 
@@ -56,7 +59,7 @@ cd backend
 python -m pytest -q
 ```
 
-38 tests: the streak engine against the PDF's Riya example, Proxy and Backlog edge cases, pricing, cut-offs, recommender rules, forecast maths, the MCP simulator protocol, and the Backlog and booking flows through Swiggy MCP. They run on a throwaway database.
+40 tests: the streak engine against the PDF's Riya example, Proxy and Backlog edge cases, pricing, cut-offs, recommender rules, forecast maths, the MCP simulator protocol, and the Backlog and booking flows through Swiggy MCP. They run on a throwaway database.
 
 ## How it is built
 
