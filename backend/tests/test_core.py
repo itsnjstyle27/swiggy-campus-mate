@@ -1,4 +1,4 @@
-"""Unit tests for pricing, cut-offs, recommender rules, forecast maths and the MCP simulator."""
+"""Pricing, cut-offs, dish rules, forecast maths and the MCP simulator."""
 from __future__ import annotations
 
 from datetime import date, datetime
@@ -9,56 +9,50 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.domain import rules
-from app.domain.timeutil import cutoff_for, drop_time, week_start
-from app.mcp.client import _parse_body
+from app.domain.timeutil import cutoff_for, drop_time, first_open_date, week_start
+from app.mcp.client import McpClient, McpError, _parse_body
 from app.mcp.simulator import router
 from app.ml import forecast, recommender
 from app.ml.dishes import disliked_in
+from app.services.students import Invalid, college_email
 
 
-# ------------------------------------------------------------------ pricing
+# ------------------------------------------------------------------ pricing and cut-offs
 @pytest.mark.parametrize("menu,badge,after,final", [(115, 0, 104, 104), (115, 5, 104, 99), (160, 15, 144, 122), (110, 10, 99, 89)])
-def test_price_partner_then_badge(menu, badge, after, final):
+def test_partner_discount_then_badge(menu, badge, after, final):
     assert recommender.price_for(menu, badge) == (after, final)
 
 
-# ------------------------------------------------------------------ cut-offs (PDF: lunch 9 pm night before, dinner 2 pm same day)
-def test_cutoffs_and_drops():
+def test_every_meal_closes_at_nine_the_night_before():
     thu = date(2026, 12, 17)
-    assert cutoff_for(thu, "lunch_1pm") == datetime(2026, 12, 16, 21, 0)
-    assert cutoff_for(thu, "dinner_8pm") == datetime(2026, 12, 17, 14, 0)
-    assert cutoff_for(thu, "late_10pm") == datetime(2026, 12, 17, 14, 0)
-    assert drop_time(thu, "late_10pm") == datetime(2026, 12, 17, 22, 0)
+    assert cutoff_for(thu) == datetime(2026, 12, 16, 21, 0)
+    assert drop_time(thu, "lunch_1pm") == datetime(2026, 12, 17, 13, 0)
+    assert drop_time(thu, "dinner_10pm") == datetime(2026, 12, 17, 22, 0)
     assert week_start(thu) == date(2026, 12, 14)  # weeks run Monday to Sunday
+    assert first_open_date(datetime(2026, 12, 16, 20, 59)) == thu
+    assert first_open_date(datetime(2026, 12, 16, 21, 0)) == date(2026, 12, 18)
 
 
-# ------------------------------------------------------------------ recommender rules
-REST = {"id": "r1", "availabilityStatus": "OPEN", "distanceKm": 1.0, "avgRating": 4.3, "cuisines": ["South Indian"]}
+# ------------------------------------------------------------------ dish rules
+def dish(**kw):
+    return {"id": "i1", "name": "Masala Dosa Combo", "description": "", "price": 115, "isVeg": True, "inStock": 1, "rating": 4.5,
+            "restaurantId": "r1", "restaurantName": "Dosa Place", "restaurantRating": 4.3, "distanceKm": 1.0} | kw
 
 
-def item(**kw):
-    base = {"menu_item_id": "i1", "name": "Masala Dosa Combo", "description": "", "price": 115, "isVeg": True, "inStock": 1,
-            "restaurant_id": "r1", "restaurant_name": "Dosa Place", "rating": 4.5}
-    return base | kw
-
-
-@pytest.mark.parametrize("kw,rest,why", [
-    ({}, {"distanceKm": 3.5}, "too far"),
-    ({}, {"availabilityStatus": "CLOSED"}, "closed"),
-    ({"inStock": 0}, {}, "out of stock"),
-    ({"isVeg": False, "name": "Chicken Roll"}, {}, "not veg"),
-    ({"name": "Lauki Kofta Thali"}, {}, "has a disliked ingredient"),
-    ({"price": 200}, {}, "outside ₹99-149"),
-    ({"price": 100}, {}, "outside ₹99-149"),   # 100 -> 90 after partner discount: under the floor
+@pytest.mark.parametrize("kw,why", [
+    ({"inStock": 0}, "out of stock"),
+    ({"isVeg": False, "name": "Chicken Roll"}, "not veg"),
+    ({"name": "Lauki Kofta Thali"}, "has something you don't eat"),
+    ({"price": 200}, "outside ₹99-149"),
+    ({"price": 100}, "outside ₹99-149"),   # 100 becomes 90 after the partner discount: under the floor
+    ({"price": 160}, "over your budget"),  # 144 is in the band, but this student's limit is 129
 ])
-def test_eligibility_rejects(kw, rest, why):
-    ok, reason = recommender.eligible(item(**kw), REST | rest, veg=True, dislikes=["lauki"], budget_max=149)
-    assert not ok and reason == why
+def test_dishes_a_student_never_sees(kw, why):
+    assert recommender.eligible(dish(**kw), veg=True, dislikes=["lauki"], budget_max=129) == (False, why)
 
 
-def test_eligibility_budget_and_pass():
-    assert recommender.eligible(item(price=160), REST, veg=False, dislikes=[], budget_max=129) == (False, "over your budget")
-    assert recommender.eligible(item(), REST, veg=True, dislikes=["lauki"], budget_max=149) == (True, "")
+def test_a_good_dish_passes():
+    assert recommender.eligible(dish(), veg=True, dislikes=["lauki"], budget_max=149) == (True, "")
 
 
 def test_dislike_synonyms():
@@ -67,14 +61,24 @@ def test_dislike_synonyms():
     assert not disliked_in("Rajma Masala", ["lauki"])
 
 
-def test_assign_never_repeats_a_restaurant():
-    a = recommender.score(item(menu_item_id="a"), REST, ["South Indian"], 0)
-    b = recommender.score(item(menu_item_id="b", restaurant_id="r2"), REST | {"id": "r2"}, [], 0)
+def test_assign_spreads_restaurants_then_repeats_rather_than_leaving_a_meal_empty():
+    a = recommender.score(dish(id="a", matches_cuisine=True), 0)
+    b = recommender.score(dish(id="b", restaurantId="r2"), 0)
     out = recommender.assign([{"key": "3-lunch", "p_skip": 0.9}, {"key": "4-dinner", "p_skip": 0.7}, {"key": "5-dinner", "p_skip": 0.5}], [a, b])
-    picks = {o["key"]: o["pick"] for o in out}
-    assert picks["3-lunch"]["restaurant_id"] == "r1"          # highest-risk meal gets the best dish
-    assert picks["4-dinner"]["restaurant_id"] == "r2"
-    assert picks["5-dinner"] is None                           # pool exhausted: no repeat
+    picks = {o["key"]: o["pick"]["restaurant_id"] for o in out}
+    assert picks == {"3-lunch": "r1", "4-dinner": "r2", "5-dinner": "r1"}   # the worst meal gets the best dish
+    assert recommender.assign([{"key": "0-lunch", "p_skip": 0.5}], [])[0]["pick"] is None
+
+
+# ------------------------------------------------------------------ college email
+@pytest.mark.parametrize("email,ok", [("Riya@iiitm.ac.in", True), ("a@mit.edu", True), ("a@college.edu.in", True),
+                                      ("a@gmail.com", False), ("a@edu", False), ("not an email", False)])
+def test_only_college_emails_verify(email, ok):
+    if ok:
+        assert college_email(email) == email.lower()
+    else:
+        with pytest.raises(Invalid):
+            college_email(email)
 
 
 # ------------------------------------------------------------------ forecast maths
@@ -82,8 +86,7 @@ def test_poisson_binomial_moments():
     r = forecast.poisson_binomial([0.5] * 100)
     assert r["mean"] == 50.0 and r["sd"] == 5.0
     assert r["low"] == 43 and r["high"] == 57  # 50 -/+ 1.2816 * 5
-    certain = forecast.poisson_binomial([1.0] * 12)
-    assert certain == {"mean": 12.0, "low": 12, "high": 12, "sd": 0.0}
+    assert forecast.poisson_binomial([1.0] * 12) == {"mean": 12.0, "low": 12, "high": 12, "sd": 0.0}
 
 
 def test_skip_rate_prior():
@@ -91,7 +94,7 @@ def test_skip_rate_prior():
     assert forecast.skip_rate(50, 100) == pytest.approx(51 / 110)
 
 
-# ------------------------------------------------------------------ MCP simulator speaks JSON-RPC like the real servers
+# ------------------------------------------------------------------ the MCP simulator speaks JSON-RPC like the real servers
 @pytest.fixture()
 def sim():
     app = FastAPI()
@@ -134,7 +137,14 @@ def test_parse_body_handles_sse():
     assert _parse_body(resp)["result"] == {"ok": True}
 
 
-def test_rules_match_business_model():
-    assert rules.WEEKLY_TARGET == 2 and rules.QUALIFYING_MIN_ORDER_RS == 149
-    assert [(b.weeks, b.mess_shield_extra_pct) for b in rules.BADGES] == [(4, 5), (8, 10), (12, 15)]
+def test_live_client_refuses_order_and_payment_tools():
+    """On a real account the app may search and price a cart, never order, pay or edit addresses."""
+    live = McpClient("food", "https://mcp.example.invalid/food", mode="live", token_provider=lambda: "t")
+    for tool in ("place_food_order", "confirm_order", "check_payment_status", "create_address", "delete_address", "checkout"):
+        with pytest.raises(McpError, match="blocked"):
+            live.call(tool, {})
+
+
+def test_tiffin_rules():
     assert rules.PARTNER_DISCOUNT_PCT == 10 and rules.PARTNER_RADIUS_KM == 3
+    assert (rules.TIFFIN_PRICE_MIN_RS, rules.TIFFIN_PRICE_MAX_RS) == (99, 149)

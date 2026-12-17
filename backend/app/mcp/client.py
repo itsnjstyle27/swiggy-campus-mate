@@ -18,7 +18,7 @@ from .. import clock, db
 from ..config import settings
 from . import oauth
 
-CLIENT_INFO = {"name": "mess-shield-attendance", "version": "0.1.0"}
+CLIENT_INFO = {"name": "swiggy-campus-league", "version": "0.1.0"}
 
 
 class McpError(RuntimeError):

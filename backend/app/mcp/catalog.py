@@ -1,8 +1,8 @@
 """Restaurants and dishes near the pilot campus, served by the simulated MCP.
 
-Names are invented (no real brands). Prices are menu prices; Mess Shield takes
-10% off, funded by the partner. `partner=True` marks the 10 restaurants in the
-Mess Shield pool (within 3 km); the rest are ordinary nearby restaurants, some
+Names are invented (no real brands). Prices are menu prices; Swiggy Tiffin takes
+10% off, funded by the partner. `partner=True` marks the 10 restaurants that
+cook for Tiffin (within 3 km); the rest are ordinary nearby restaurants, some
 of which pay for "never tried" placement in Backlog.
 """
 from __future__ import annotations
@@ -25,6 +25,10 @@ R = [
     ("r204", "Shake & Fries", ["Beverages", "Fast Food"], 3.8, "520+", 2.6, 33, False, False, False),
     ("r205", "Hyderabadi Handi", ["Biryani"], 4.4, "3.1K+", 3.4, 38, False, False, False),
     ("r206", "Chaat Corner", ["Street Food", "Chaat"], 4.0, "1.4K+", 0.8, 19, False, False, True),
+    ("r207", "Burger Adda", ["Burgers", "Fast Food"], 4.1, "2.9K+", 1.5, 25, False, False, False),
+    ("r208", "Mithaas Sweets", ["Desserts", "Sweets"], 4.4, "1.9K+", 0.7, 17, False, False, True),
+    ("r209", "Chai Tapri", ["Beverages", "Snacks"], 4.3, "2.4K+", 0.4, 14, False, False, True),
+    ("r210", "Green Fork", ["Healthy", "Salads"], 4.2, "610+", 1.8, 27, False, False, False),
 ]
 
 # restaurant id -> list of (item id suffix, name, price, is_veg, category, rating, bestseller, description)
@@ -107,13 +111,29 @@ M: dict[str, list[tuple]] = {
     "r204": [("1", "Cold Coffee + Fries", 179, True, "Combos", 3.8, False, "Thick shake with fries")],
     "r205": [("1", "Hyderabadi Chicken Biryani", 249, False, "Biryani", 4.5, True, "Full plate, mirchi salan")],
     "r206": [("1", "Pav Bhaji", 149, True, "Street Food", 4.1, True, "Butter pav, bhaji")],
+    "r207": [
+        ("1", "Crunchy Veg Cheeseburger", 139, True, "Burgers", 4.2, True, "Veg patty, cheese, lettuce, onion"),
+        ("2", "Grilled Chicken Burger", 169, False, "Burgers", 4.3, True, "Grilled chicken patty, cheese, house sauce"),
+    ],
+    "r208": [
+        ("1", "Gulab Jamun (6)", 99, True, "Desserts", 4.6, True, "Warm, in saffron syrup, with pistachio"),
+        ("2", "Gulab Jamun Family Box (12)", 179, True, "Desserts", 4.4, False, "Enough for the whole wing"),
+    ],
+    "r209": [
+        ("1", "Samosa (3) + Cutting Chai", 89, True, "Snacks", 4.5, True, "Crisp samosas, kulhad chai, mint chutney"),
+        ("2", "Cold Coffee + Fries", 159, True, "Beverages", 4.1, False, "Thick cold coffee, salted fries"),
+    ],
+    "r210": [
+        ("1", "Paneer Garden Salad", 159, True, "Salads", 4.2, True, "Paneer, corn, cucumber, cherry tomato"),
+        ("2", "Grilled Chicken Rice Bowl", 189, False, "Bowls", 4.3, False, "Brown rice, grilled chicken, greens"),
+    ],
 }
 
 RESTAURANTS = [
     {
         "id": r[0], "name": r[1], "cuisines": r[2], "avgRating": r[3], "totalRatings": r[4],
         "distanceKm": r[5], "deliveryTimeMinutes": r[6], "partner": r[7], "sponsored": r[8], "veg": r[9],
-        "costForTwo": "₹300 for two", "areaName": "Campus Road", "availabilityStatus": "OPEN",
+        "costForTwo": f"₹{round(2 * sum(i[2] for i in M[r[0]]) / len(M[r[0]]) / 50) * 50} for two", "areaName": "Campus Road", "availabilityStatus": "OPEN",
     }
     for r in R
 ]
@@ -141,7 +161,7 @@ DINEOUT = [
      "costForTwo": 1100, "distanceKm": 3.1, "avgRating": 4.3, "cash_ok": True},
     {"id": "d3", "name": "Udupi Garden", "cuisines": ["South Indian"], "offer": "Student deal: 2 thalis for ₹299",
      "costForTwo": 350, "distanceKm": 1.6, "avgRating": 4.2, "cash_ok": True},
-    {"id": "d4", "name": "Momo Street Social", "cuisines": ["Tibetan", "Chinese"], "offer": "1+1 on momo platters, Mon–Thu",
+    {"id": "d4", "name": "Momo Street Social", "cuisines": ["Tibetan", "Chinese"], "offer": "1+1 on momo platters, Mon to Thu",
      "costForTwo": 450, "distanceKm": 1.2, "avgRating": 4.1, "cash_ok": True},
     {"id": "d5", "name": "Third Wave Corner", "cuisines": ["Cafe", "Desserts"], "offer": "10% off + free cookie for students",
      "costForTwo": 500, "distanceKm": 0.9, "avgRating": 4.5, "cash_ok": True},
@@ -150,16 +170,16 @@ DINEOUT = [
 ]
 
 INSTAMART = [
-    {"id": "i1", "name": "Maggi 2-Minute Noodles", "unit": "Pack of 4", "price": 64, "category": "Late-night"},
-    {"id": "i2", "name": "Amul Kool Cafe", "unit": "200 ml", "price": 40, "category": "Drinks"},
-    {"id": "i3", "name": "Too Yumm Multigrain Chips", "unit": "54 g", "price": 30, "category": "Late-night"},
-    {"id": "i4", "name": "Bournvita", "unit": "500 g", "price": 245, "category": "Breakfast"},
+    {"id": "i1", "name": "Masala Instant Noodles", "unit": "Pack of 4", "price": 64, "category": "Late-night"},
+    {"id": "i2", "name": "Iced Mocha Can", "unit": "200 ml", "price": 40, "category": "Drinks"},
+    {"id": "i3", "name": "Multigrain Chips", "unit": "54 g", "price": 30, "category": "Late-night"},
+    {"id": "i4", "name": "Chocolate Malt Drink", "unit": "500 g", "price": 245, "category": "Breakfast"},
     {"id": "i5", "name": "Instant Poha Cup", "unit": "80 g", "price": 45, "category": "Breakfast"},
-    {"id": "i6", "name": "Red Bull Energy Drink", "unit": "250 ml", "price": 125, "category": "Exam week"},
-    {"id": "i7", "name": "Classmate Notebook", "unit": "172 pages", "price": 60, "category": "Exam week"},
+    {"id": "i6", "name": "Energy Drink", "unit": "250 ml", "price": 125, "category": "Exam week"},
+    {"id": "i7", "name": "Ruled Notebook", "unit": "172 pages", "price": 60, "category": "Exam week"},
     {"id": "i8", "name": "Bananas", "unit": "6 pcs", "price": 48, "category": "Fresh"},
     {"id": "i9", "name": "Greek Yoghurt", "unit": "100 g", "price": 55, "category": "Fresh"},
-    {"id": "i10", "name": "Dark Fantasy Choco Fills", "unit": "75 g", "price": 40, "category": "Late-night"},
-    {"id": "i11", "name": "Cold Coffee Can", "unit": "180 ml", "price": 70, "category": "Drinks"},
+    {"id": "i10", "name": "Choco-fill Cookies", "unit": "75 g", "price": 40, "category": "Late-night"},
+    {"id": "i11", "name": "Cafe Latte Can", "unit": "180 ml", "price": 70, "category": "Drinks"},
     {"id": "i12", "name": "Detergent Sachets", "unit": "Pack of 10", "price": 50, "category": "Hostel room"},
 ]

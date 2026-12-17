@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from functools import lru_cache
 from typing import Literal
 
@@ -25,7 +25,7 @@ from .mcp import client as mcp
 from .mcp import oauth, simulator
 from .mcp.client import McpError
 from .ml import meal_model, pilot
-from .services import attendance, menus, mess_shield, ops, orders, students, swiggy
+from .services import league, menus, ops, orders, students, swiggy, tiffin
 from .services.students import Invalid, NotFound
 
 log = logging.getLogger("app")
@@ -40,7 +40,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Mess Shield + Swiggy Attendance", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="Swiggy Campus League", version="0.1.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=[settings.public_web_url, "http://localhost:3000", "http://127.0.0.1:3000"],
                    allow_methods=["*"], allow_headers=["*"])
 
@@ -56,6 +56,8 @@ async def swiggy_source_header(request: Request, call_next):
             response.headers["X-Swiggy-Saved-At"] = str(int(box["saved_at"]))
         response.headers["Access-Control-Expose-Headers"] = "X-Swiggy-Source, X-Swiggy-Saved-At"
     return response
+
+
 app.include_router(simulator.router)
 
 
@@ -93,11 +95,8 @@ def meta():
     return {"campus": settings.campus_name, "mcp_mode": settings.mcp_mode, "mcp": oauth.status() if settings.mcp_mode == "live" else None,
             "ai_menu_reader": menus.ai_available(), "now": clock.now().isoformat(),
             "rules": {"weekly_target": rules.WEEKLY_TARGET, "min_order_rs": rules.QUALIFYING_MIN_ORDER_RS,
-                      "slots": [{"key": s.key, "label": s.label, "meal": s.meal} for s in rules.SLOTS],
-                      "price_band": [rules.MESS_SHIELD_PRICE_MIN_RS, rules.MESS_SHIELD_PRICE_MAX_RS],
-                      "partner_discount_pct": rules.PARTNER_DISCOUNT_PCT,
-                      "badges": [{"key": b.key, "name": b.name, "weeks": b.weeks, "perk_pct": b.mess_shield_extra_pct, "bonus": b.bonus_label}
-                                 for b in rules.BADGES]}}
+                      "price_band": [rules.TIFFIN_PRICE_MIN_RS, rules.TIFFIN_PRICE_MAX_RS], "partner_discount_pct": rules.PARTNER_DISCOUNT_PCT,
+                      "mess_cost_per_day_rs": rules.MESS_COST_PER_DAY_RS, "typical_order_rs": rules.TYPICAL_ORDER_RS}}
 
 
 class AdvanceIn(BaseModel):
@@ -117,23 +116,23 @@ def advance_clock(body: AdvanceIn):
 
 
 @app.post("/api/clock/jump")
-def jump_clock(to: Literal["next_monday", "tonight", "tomorrow_morning"] = Query(...)):
+def jump_clock(to: Literal["tonight", "tomorrow", "next_monday"] = Query(...)):
+    """Demo steps: just past tonight's cut-off, tomorrow evening, or the next week."""
     now = clock.now()
-    if to == "next_monday":
-        target = datetime.combine(week_start(now) + timedelta(days=7), time(9, 0))
-    elif to == "tonight":
-        target = datetime.combine(now.date(), time(20, 30))
+    if to == "tonight":
+        target = datetime.combine(now.date(), time(21, 5))
+        if target <= now:
+            target += timedelta(days=1)
+    elif to == "tomorrow":
+        target = datetime.combine(now.date() + timedelta(days=1), time(18, 0))
     else:
-        target = datetime.combine(now.date() + timedelta(days=1), time(9, 0))
-    if target <= now:
-        target += timedelta(days=1)
+        target = datetime.combine(week_start(now) + timedelta(days=7), time(9, 0))
     return {"now": clock.set_now(target).isoformat()}
 
 
 @app.post("/api/demo/reset")
 def demo_reset():
-    clock.set_now(clock.real_now_ist())
-    seed.seed(force=True)
+    seed.reset()
     return {"ok": True, "now": clock.now().isoformat()}
 
 
@@ -156,7 +155,6 @@ class PrefsIn(BaseModel):
     dislikes: list[str] | None = Field(None, max_length=20)
     cuisines: list[str] | None = Field(None, max_length=8)
     budget_max: int | None = None
-    max_meals_per_week: int | None = None
     finish_onboarding: bool = False
 
 
@@ -195,7 +193,7 @@ def verify_confirm(body: VerifyConfirmIn, sid: str = Depends(student_id)):
     return students.confirm_verification(sid, body.code)
 
 
-# ------------------------------------------------------------------ attendance
+# ------------------------------------------------------------------ League: Swiggy Attendance
 class PartnerIn(BaseModel):
     partner_id: str | None = None
     invite_name: str | None = Field(None, max_length=60)
@@ -207,46 +205,53 @@ class ReferralIn(BaseModel):
     email: str = Field(..., max_length=120)
 
 
-@app.get("/api/attendance")
-def get_attendance(sid: str = Depends(student_id)):
-    return attendance.register(sid)
+@app.get("/api/league")
+def get_league(sid: str = Depends(student_id)):
+    return league.register(sid)
 
 
-@app.post("/api/attendance/proxy")
+@app.post("/api/league/proxy")
 def proxy(sid: str = Depends(student_id)):
-    return attendance.use_proxy(sid)
+    return league.use_proxy(sid)
 
 
-@app.post("/api/attendance/rewards/seen")
+@app.post("/api/league/rewards/seen")
 def rewards_seen(sid: str = Depends(student_id)):
-    attendance.mark_rewards_seen(sid)
+    league.mark_rewards_seen(sid)
     return {"ok": True}
 
 
-@app.get("/api/attendance/partner-candidates")
+@app.get("/api/league/partner-candidates")
 def partner_candidates(sid: str = Depends(student_id)):
-    return attendance.partner_candidates(sid)
+    return league.partner_candidates(sid)
 
 
-@app.post("/api/attendance/partner")
+@app.post("/api/league/partner")
 def set_partner(body: PartnerIn, sid: str = Depends(student_id)):
-    return attendance.set_partner(sid, partner_id=body.partner_id, invite_name=body.invite_name, invite_email=body.invite_email)
+    return league.set_partner(sid, partner_id=body.partner_id, invite_name=body.invite_name, invite_email=body.invite_email)
 
 
-@app.get("/api/attendance/backlog/restaurants")
+@app.get("/api/league/backlog/restaurants")
 def backlog_restaurants(sid: str = Depends(student_id)):
-    return attendance.backlog_restaurants(sid)
+    return league.backlog_restaurants(sid)
 
 
-@app.post("/api/attendance/backlog/referral")
+@app.post("/api/league/backlog/referral")
 def backlog_referral(body: ReferralIn, sid: str = Depends(student_id)):
-    return attendance.refer_friend(sid, body.name, body.email)
+    return league.refer_friend(sid, body.name, body.email)
 
 
-# ------------------------------------------------------------------ mess shield
-class SuggestIn(BaseModel):
+@app.post("/api/demo/referral/{referral_id}/order")
+def demo_friend_ordered(referral_id: int, sid: str = Depends(student_id)):
+    """Stands in for Student Rewards telling us the invited friend joined and ordered."""
+    return league.friend_ordered(sid, referral_id)
+
+
+# ------------------------------------------------------------------ Swiggy Tiffin
+class LeaveOptionsIn(BaseModel):
     which: str = "this"
-    meal_keys: list[str] | None = Field(None, max_length=14)
+    meal_keys: list[str] = Field(..., min_length=1, max_length=14)
+    budget: int | None = None
 
 
 class Selection(BaseModel):
@@ -255,9 +260,19 @@ class Selection(BaseModel):
     slot: str | None = None
 
 
-class SubscribeIn(BaseModel):
+class LeaveBookIn(BaseModel):
     which: str = "this"
-    selections: list[Selection] = Field(..., max_length=3)
+    selections: list[Selection] = Field(..., min_length=1, max_length=14)
+
+
+class FullPlanIn(BaseModel):
+    restaurant_id: str
+    period: Literal["week", "month"] = "week"
+    lunch_days: list[int] = Field(default_factory=list, max_length=7)
+    dinner_days: list[int] = Field(default_factory=list, max_length=7)
+    lunch_slot: str | None = None
+    dinner_slot: str | None = None
+    menu: dict[str, str] = Field(default_factory=dict)   # "2-dinner" -> dish id; anything left out gets the partner's rotation
 
 
 class MealActionIn(BaseModel):
@@ -270,34 +285,59 @@ class RateIn(BaseModel):
     stars: int = Field(..., ge=1, le=5)
 
 
-@app.get("/api/mess-shield/week")
-def ms_week(which: str = "this", sid: str = Depends(student_id)):
-    return mess_shield.week_view(sid, which)
+@app.get("/api/tiffin")
+def tiffin_current(sid: str = Depends(student_id)):
+    return tiffin.current(sid)
 
 
-@app.post("/api/mess-shield/suggest")
-def ms_suggest(body: SuggestIn, sid: str = Depends(student_id)):
-    return mess_shield.suggest(sid, body.which, body.meal_keys)
+@app.get("/api/tiffin/impact")
+def tiffin_impact(sid: str = Depends(student_id)):
+    return tiffin.impact(sid)
 
 
-@app.post("/api/mess-shield/subscribe")
-def ms_subscribe(body: SubscribeIn, sid: str = Depends(student_id)):
-    return mess_shield.subscribe(sid, body.which, [s.model_dump() for s in body.selections])
+@app.get("/api/tiffin/leave/week")
+def leave_week(which: str = "this", sid: str = Depends(student_id)):
+    return tiffin.leave_week(sid, which)
 
 
-@app.post("/api/mess-shield/meals/{meal_id}")
-def ms_meal(meal_id: int, body: MealActionIn, sid: str = Depends(student_id)):
-    return mess_shield.change_meal(sid, meal_id, body.action, body.item_id, body.slot)
+@app.post("/api/tiffin/leave/options")
+def leave_options(body: LeaveOptionsIn, sid: str = Depends(student_id)):
+    return tiffin.leave_options(sid, body.which, body.meal_keys, body.budget)
 
 
-@app.post("/api/mess-shield/meals/{meal_id}/rate")
-def ms_rate(meal_id: int, body: RateIn, sid: str = Depends(student_id)):
-    return mess_shield.rate_meal(sid, meal_id, body.stars)
+@app.post("/api/tiffin/leave/book")
+def leave_book(body: LeaveBookIn, sid: str = Depends(student_id)):
+    return tiffin.leave_book(sid, body.which, [s.model_dump() for s in body.selections])
 
 
-@app.get("/api/mess-shield/upcoming")
-def ms_upcoming(sid: str = Depends(student_id)):
-    return mess_shield.upcoming(sid)
+@app.get("/api/tiffin/full/partners")
+def full_partners(sid: str = Depends(student_id)):
+    return tiffin.full_partners(sid)
+
+
+@app.post("/api/tiffin/full/quote")
+def full_quote(body: FullPlanIn, sid: str = Depends(student_id)):
+    return tiffin.full_quote(sid, body.model_dump())
+
+
+@app.post("/api/tiffin/full/book")
+def full_book(body: FullPlanIn, sid: str = Depends(student_id)):
+    return tiffin.full_book(sid, body.model_dump())
+
+
+@app.get("/api/tiffin/meals/{meal_id}/options")
+def meal_options(meal_id: int, sid: str = Depends(student_id)):
+    return tiffin.swap_options(sid, meal_id)
+
+
+@app.post("/api/tiffin/meals/{meal_id}")
+def change_meal(meal_id: int, body: MealActionIn, sid: str = Depends(student_id)):
+    return tiffin.change_meal(sid, meal_id, body.action, body.item_id, body.slot)
+
+
+@app.post("/api/tiffin/meals/{meal_id}/rate")
+def rate_meal(meal_id: int, body: RateIn, sid: str = Depends(student_id)):
+    return tiffin.rate_meal(sid, meal_id, body.stars)
 
 
 # ------------------------------------------------------------------ menu
@@ -358,16 +398,17 @@ class OrderIn(BaseModel):
     restaurant_id: str
     items: list[OrderItem] = Field(..., min_length=1, max_length=10)
     purpose: Literal["regular", "backlog"] = "regular"
+    coupon_id: int | None = None
 
 
 @app.get("/api/wallet")
 def get_wallet(sid: str = Depends(student_id)):
-    return mess_shield.wallet(sid)
+    return tiffin.wallet(sid)
 
 
 @app.post("/api/wallet/topup")
 def wallet_topup(body: TopupIn, sid: str = Depends(student_id)):
-    return mess_shield.topup(sid, body.amount)
+    return tiffin.topup(sid, body.amount)
 
 
 @app.get("/api/food/search")
@@ -375,14 +416,29 @@ def food_search(q: str = Query(..., max_length=60), veg: bool = False, sid: str 
     return orders.search(q, veg)
 
 
+@app.get("/api/food/nearby")
+def food_nearby(sid: str = Depends(student_id)):
+    return orders.nearby(sid)
+
+
 @app.get("/api/food/restaurants/{rid}/menu")
 def food_menu(rid: str, sid: str = Depends(student_id)):
     return orders.restaurant_menu(rid)
 
 
+@app.post("/api/orders/quote")
+def quote_order(body: OrderIn, sid: str = Depends(student_id)):
+    return orders.quote(sid, body.restaurant_id, [i.model_dump() for i in body.items], body.coupon_id)
+
+
+@app.get("/api/orders")
+def order_history(sid: str = Depends(student_id)):
+    return orders.history(sid)
+
+
 @app.post("/api/orders")
 def place_order(body: OrderIn, sid: str = Depends(student_id)):
-    return orders.place(sid, body.restaurant_id, [i.model_dump() for i in body.items], body.purpose)
+    return orders.place(sid, body.restaurant_id, [i.model_dump() for i in body.items], body.purpose, body.coupon_id)
 
 
 # ------------------------------------------------------------------ ops console
@@ -396,14 +452,26 @@ def ops_overview():
     return ops.overview()
 
 
+def _iso_day(day: str | None) -> str | None:
+    try:
+        return date.fromisoformat(day).isoformat() if day else None
+    except ValueError:
+        raise Invalid("Use a date like 2026-12-22.") from None
+
+
+@app.get("/api/ops/night-before")
+def ops_night_before(day: str | None = None):
+    return ops.night_before(_iso_day(day))
+
+
 @app.get("/api/ops/forecast")
-def ops_forecast(which: Literal["this", "next"] = "next"):
+def ops_forecast(which: Literal["this", "next"] = "this"):
     return ops.forecast_week(which)
 
 
 @app.get("/api/ops/gate-drops")
 def ops_gate_drops(day: str | None = None):
-    return ops.gate_drops(day)
+    return ops.gate_drops(_iso_day(day))
 
 
 @app.get("/api/ops/partners")
@@ -414,9 +482,10 @@ def ops_partners():
 @app.get("/api/ops/economics")
 def ops_economics(margin_pct: float = Query(rules.CONTRIBUTION_MARGIN_PCT, gt=0, le=40),
                   order_rs: float = Query(rules.TYPICAL_ORDER_RS, gt=0, le=2000),
-                  meal_rs: float = Query(rules.TYPICAL_MESS_SHIELD_MEAL_RS, gt=0, le=1000),
-                  cofund_pct: float = Query(rules.DINEOUT_COFUND_PCT, ge=0, le=100)):
-    return ops.economics(margin_pct, order_rs, meal_rs, cofund_pct)
+                  redemption_pct: float = Query(rules.REWARD_REDEMPTION_PCT, ge=0, le=100),
+                  cofund_pct: float = Query(rules.REWARD_COFUND_PCT, ge=0, le=100),
+                  baseline_per_week: float = Query(rules.BASELINE_ORDERS_PER_WEEK, ge=0, le=7)):
+    return ops.economics(margin_pct, order_rs, redemption_pct, cofund_pct, baseline_per_week)
 
 
 @app.get("/api/ops/pilot")
@@ -469,17 +538,24 @@ def mcp_signout():
     return {"ok": True}
 
 
-# Instamart and Dineout tabs show the sample catalog: the prototype spends its Swiggy calls on Food, where
-# Mess Shield and Attendance live. The badge rewards they show (Instamart coupon, Dineout cash) are real app data.
+# Instamart and Dineout are where badge rewards are spent. In the simulator both go through their MCP servers like Food does.
+# On a real account they show the sample catalog, so the account's rate limit is kept for Food.
+def _catalog(server: str, tool: str, q: str) -> tuple[dict, bool]:
+    if settings.mcp_mode == "live":
+        return swiggy.data_of(simulator.call_tool(server, tool, {"query": q}, "sample")), True
+    return swiggy.read(server, tool, {"query": q.lower()}), False
+
+
 @app.get("/api/instamart/products")
 def instamart_products(q: str = Query("", max_length=60), sid: str = Depends(student_id)):
-    return {"items": simulator.call_tool("instamart", "search_products", {"query": q}, "sample")["data"]["products"], "sample": True}
+    data, sample = _catalog("instamart", "search_products", q)
+    return {"items": data["products"], "sample": sample}
 
 
 @app.get("/api/dineout/restaurants")
 def dineout_restaurants(q: str = Query("", max_length=60), sid: str = Depends(student_id)):
-    return {"items": simulator.call_tool("dineout", "search_restaurants_dineout", {"query": q}, "sample")["data"]["restaurants"],
-            "sample": True}
+    data, sample = _catalog("dineout", "search_restaurants_dineout", q)
+    return {"items": data["restaurants"], "sample": sample}
 
 
 @app.get("/api/mcp/addresses")

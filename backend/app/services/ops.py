@@ -1,4 +1,4 @@
-"""Swiggy-side views: partner demand forecast, gate-drop batching, partner
+"""Swiggy-side views: night-before counts, demand forecast, gate drops, partner
 quality, unit economics and the MCP call log."""
 from __future__ import annotations
 
@@ -17,22 +17,56 @@ from ..domain.timeutil import DAY_NAMES, cutoff_for, week_start
 from ..mcp import catalog
 from ..ml import forecast
 from ..ml.meal_model import FEATURES, FLAG_THRESHOLD, features_for, get_model, meal_static
-from .mess_shield import get_menu, meal_status, ratings_for
+from .tiffin import get_menu, leave_counts, meal_status, ratings_for
 
-P_SUBSCRIBE_GIVEN_FLAGGED = 0.12  # ASSUMPTION until the concept test: share of flagged residents who book
+P_BOOK_GIVEN_FLAGGED = 0.12  # ASSUMPTION until the pilot: share of flagged residents who book Meal Leave
 _cache: dict[tuple, tuple[float, dict]] = {}
 _lock = threading.Lock()
 
 
+# ------------------------------------------------------------------ night-before counts
+def night_before(day: str | None = None) -> dict:
+    """What the mess and each restaurant get at 9 pm: plates to cook, and dishes to cook by delivery time."""
+    now = clock.now()
+    d = date.fromisoformat(day) if day else now.date() + timedelta(days=1)
+    cutoff = cutoff_for(d)
+    away = leave_counts_all(d)
+    messes = []
+    for h in db.q("SELECT id, name, residents FROM hostels WHERE kind = 'hostel' ORDER BY id"):
+        menu = get_menu(h["id"], week_start(d))
+        meals = [{"meal": m, "dishes": menu[d.weekday()].get(m, []) if menu else [], "on_leave": away.get((h["id"], m), 0),
+                  "plates": h["residents"] - away.get((h["id"], m), 0)} for m in rules.TIFFIN_MEALS]
+        messes.append({"hostel": h["name"], "residents": h["residents"], "meals": meals})
+    tickets: dict[str, dict] = {}
+    for r in db.q("SELECT restaurant_id, restaurant_name, item_name, slot, COUNT(*) AS n FROM plan_meals WHERE meal_date = ? AND skipped = 0 "
+                  "GROUP BY restaurant_id, item_name, slot ORDER BY slot, n DESC", (d.isoformat(),)):
+        t = tickets.setdefault(r["restaurant_id"], {"id": r["restaurant_id"], "name": r["restaurant_name"], "total": 0, "lines": []})
+        t["total"] += r["n"]
+        t["lines"].append({"item": r["item_name"], "slot_label": rules.SLOT_BY_KEY[r["slot"]].label, "count": r["n"]})
+    restaurants = sorted(tickets.values(), key=lambda t: -t["total"])
+    return {"date": d.isoformat(), "day_name": DAY_NAMES[d.weekday()], "final": now >= cutoff, "cutoff": cutoff.isoformat(), "messes": messes,
+            "restaurants": restaurants, "plates_not_cooked": sum(m["on_leave"] for x in messes for m in x["meals"]),
+            "tiffin_meals": sum(t["total"] for t in restaurants)}
+
+
+def leave_counts_all(d: date) -> dict[tuple[str, str], int]:
+    out = {}
+    for h in db.q("SELECT id FROM hostels WHERE kind = 'hostel'"):
+        for (_, meal), n in leave_counts(h["id"], d, d).items():
+            out[(h["id"], meal)] = n
+    return out
+
+
+# ------------------------------------------------------------------ demand forecast
 def _skip_rate() -> float:
     now = clock.now()
-    rows = db.q("SELECT meal_date, slot, skipped FROM plan_meals WHERE meal_date <= ?", (now.date().isoformat(),))
-    done = [r for r in rows if cutoff_for(date.fromisoformat(r["meal_date"]), r["slot"]) <= now]
+    done = [r for r in db.q("SELECT meal_date, skipped FROM plan_meals WHERE meal_date <= ?", ((now.date() + timedelta(days=1)).isoformat(),))
+            if cutoff_for(date.fromisoformat(r["meal_date"])) <= now]
     return forecast.skip_rate(sum(r["skipped"] for r in done), len(done))
 
 
 def _expected_new(hostel_id: str, ws: date) -> dict[tuple[int, str], float]:
-    """Expected extra bookings per (day, meal) from residents who haven't booked, using the menu."""
+    """Expected extra bookings per (day, meal) from residents who haven't booked, using the mess menu."""
     key = ("expected", hostel_id, ws.isoformat(), clock.now().strftime("%Y-%m-%dT%H"))
     with _lock:
         hit = _cache.get(key)
@@ -50,7 +84,7 @@ def _expected_new(hostel_id: str, ws: date) -> dict[tuple[int, str], float]:
               db.q("SELECT student_id, meal_date, meal FROM plan_meals WHERE meal_date >= ? AND meal_date < ? AND skipped = 0",
                    (ws.isoformat(), (ws + timedelta(days=7)).isoformat()))}
     for day in range(7):
-        for meal in rules.SHIELDABLE_MEALS:
+        for meal in rules.TIFFIN_MEALS:
             dishes = menu[day].get(meal, [])
             if not dishes:
                 continue
@@ -61,98 +95,92 @@ def _expected_new(hostel_id: str, ws: date) -> dict[tuple[int, str], float]:
             if not X:
                 continue
             p = model.pipeline.predict_proba(np.array(X))[:, 1]
-            out[(day, meal)] = float((p * (p >= FLAG_THRESHOLD)).sum() * P_SUBSCRIBE_GIVEN_FLAGGED)
+            out[(day, meal)] = float((p * (p >= FLAG_THRESHOLD)).sum() * P_BOOK_GIVEN_FLAGGED)
     with _lock:
         _cache[key] = (time.time(), out)
     return out
 
 
-def forecast_week(which: str = "next") -> dict:
+def forecast_week(which: str = "this") -> dict:
     now = clock.now()
     ws = week_start(now) + (timedelta(days=7) if which == "next" else timedelta(0))
     p_skip = _skip_rate()
-    hostels = db.q("SELECT id, name, gate FROM hostels ORDER BY id")
-    meals = db.q("SELECT * FROM plan_meals WHERE meal_date >= ? AND meal_date < ?", (ws.isoformat(), (ws + timedelta(days=7)).isoformat()))
+    places = db.q("SELECT id, name, gate, kind FROM hostels ORDER BY kind = 'hostel' DESC, id")
     by_cell: dict[tuple, list[float]] = defaultdict(list)
     by_partner: dict[tuple, list[float]] = defaultdict(list)
-    host_of = {r["id"]: r["hostel_id"] for r in db.q("SELECT id, hostel_id FROM students")}
-    rest_share: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
-    for m in meals:
+    for m in db.q("SELECT pm.*, s.hostel_id FROM plan_meals pm JOIN students s ON s.id = pm.student_id WHERE pm.meal_date >= ? AND pm.meal_date < ?",
+                  (ws.isoformat(), (ws + timedelta(days=7)).isoformat())):
         st = meal_status(m, now)
         if st == "skipped":
             continue
         p = 1.0 if st in ("locked", "delivered") else 1 - p_skip
         day = date.fromisoformat(m["meal_date"]).weekday()
-        h = host_of.get(m["student_id"], "?")
-        by_cell[(h, day, m["meal"])].append(p)
+        by_cell[(m["hostel_id"], day, m["meal"])].append(p)
         by_partner[(m["restaurant_id"], day, m["slot"])].append(p)
-        rest_share[h][m["restaurant_id"]] += 1
 
-    grid = []
-    headline = None
-    for h in hostels:
-        exp = _expected_new(h["id"], ws)
+    grid, headline = [], None
+    for h in places:
+        exp = _expected_new(h["id"], ws) if h["kind"] == "hostel" else {}
         rows = []
         for day in range(7):
-            for meal in rules.SHIELDABLE_MEALS:
-                pb = forecast.poisson_binomial(by_cell.get((h["id"], day, meal), []))
-                extra = exp.get((day, meal), 0.0) if now < cutoff_for(ws + timedelta(days=day), rules.DEFAULT_SLOT_FOR_MEAL[meal]) else 0.0
+            for meal in rules.TIFFIN_MEALS:
+                ps = by_cell.get((h["id"], day, meal), [])
+                pb = forecast.poisson_binomial(ps)
+                still_open = now < cutoff_for(ws + timedelta(days=day))
+                extra = exp.get((day, meal), 0.0) if still_open else 0.0
                 total = pb["mean"] + extra
                 sd = math.sqrt(pb["sd"] ** 2 + extra)  # new bookings ~ Poisson
-                cell = {"day": day, "day_name": DAY_NAMES[day], "meal": meal, "booked": len(by_cell.get((h["id"], day, meal), [])),
-                        "booked_expected": pb["mean"], "new_expected": round(extra, 1), "total": round(total, 1),
-                        "low": max(0, math.floor(total - forecast.Z80 * sd)), "high": math.ceil(total + forecast.Z80 * sd)}
+                cell = {"day": day, "day_name": DAY_NAMES[day], "meal": meal, "booked": len(ps), "new_expected": round(extra, 1),
+                        "total": round(total, 1), "low": max(0, math.floor(total - forecast.Z80 * sd)),
+                        "high": math.ceil(total + forecast.Z80 * sd), "final": not still_open}
                 rows.append(cell)
-                if headline is None or cell["total"] > headline["total"]:
+                if still_open and (headline is None or cell["total"] > headline["total"]):
                     headline = {**cell, "hostel": h["name"]}
-        grid.append({"hostel_id": h["id"], "hostel": h["name"], "gate": h["gate"], "cells": rows})
+        grid.append({"hostel_id": h["id"], "hostel": h["name"], "gate": h["gate"], "kind": h["kind"], "cells": rows})
 
     partners = []
     for rid in catalog.PARTNER_IDS:
-        r = catalog.RESTAURANT_BY_ID[rid]
         cells = []
         for day in range(7):
             for slot in rules.SLOTS:
                 pb = forecast.poisson_binomial(by_partner.get((rid, day, slot.key), []))
                 if pb["mean"] > 0:
                     cells.append({"day": day, "day_name": DAY_NAMES[day], "slot": slot.key, "slot_label": slot.label, **pb})
-        partners.append({"id": rid, "name": r["name"], "week_total": round(sum(c["mean"] for c in cells), 1), "cells": cells})
+        partners.append({"id": rid, "name": catalog.RESTAURANT_BY_ID[rid]["name"], "week_total": round(sum(c["mean"] for c in cells), 1),
+                         "cells": cells})
     partners.sort(key=lambda p: -p["week_total"])
-    return {"week_start": ws.isoformat(), "plan_skip_rate": round(p_skip, 3), "p_subscribe_given_flagged": P_SUBSCRIBE_GIVEN_FLAGGED,
-            "hostels": grid, "partners": partners, "headline": headline,
-            "method": "Booked meals: Poisson-binomial with Beta-smoothed skip rate. New bookings: menu model P(skip) x P(book | flagged). 80% intervals."}
+    return {"week_start": ws.isoformat(), "plan_skip_rate": round(p_skip, 3), "p_book_given_flagged": P_BOOK_GIVEN_FLAGGED,
+            "hostels": grid, "partners": partners, "headline": headline}
 
 
+# ------------------------------------------------------------------ gate drops
 def gate_drops(day: str | None = None) -> dict:
     now = clock.now()
     d = date.fromisoformat(day) if day else now.date()
-    rows = db.q("SELECT pm.*, s.hostel_id FROM plan_meals pm JOIN students s ON s.id = pm.student_id WHERE pm.meal_date = ? AND pm.skipped = 0", (d.isoformat(),))
-    hostels = {h["id"]: h for h in db.q("SELECT id, name, gate FROM hostels")}
     drops: dict[tuple, dict] = {}
-    for m in rows:
-        k = (m["hostel_id"], m["slot"])
-        e = drops.setdefault(k, {"hostel": hostels[m["hostel_id"]]["name"], "gate": hostels[m["hostel_id"]]["gate"], "slot": m["slot"],
-                                 "slot_label": rules.SLOT_BY_KEY[m["slot"]].label, "orders": 0, "restaurants": defaultdict(int),
-                                 "status": meal_status(m, now), "cutoff": cutoff_for(d, m["slot"]).isoformat()})
+    for m in db.q("SELECT pm.*, h.name AS hostel, h.gate FROM plan_meals pm JOIN students s ON s.id = pm.student_id JOIN hostels h ON h.id = s.hostel_id "
+                  "WHERE pm.meal_date = ? AND pm.skipped = 0", (d.isoformat(),)):
+        e = drops.setdefault((m["hostel"], m["slot"]), {"hostel": m["hostel"], "gate": m["gate"], "slot": m["slot"],
+                                                        "slot_label": rules.SLOT_BY_KEY[m["slot"]].label, "orders": 0,
+                                                        "restaurants": defaultdict(int), "status": meal_status(m, now)})
         e["orders"] += 1
         e["restaurants"][m["restaurant_name"]] += 1
     out = []
-    for e in drops.values():
+    order = {s.key: n for n, s in enumerate(rules.SLOTS)}
+    for e in sorted(drops.values(), key=lambda e: (order[e["slot"]], e["hostel"])):
         e["riders"] = max(1, math.ceil(e["orders"] / rules.RIDER_CAPACITY_PER_DROP))
         e["pickups"] = len(e["restaurants"])
         e["restaurants"] = sorted(({"name": k, "orders": v} for k, v in e["restaurants"].items()), key=lambda x: -x["orders"])
         e["meets_target"] = e["orders"] >= rules.TARGET_ORDERS_PER_GATE_DROP
         out.append(e)
-    out.sort(key=lambda e: (e["slot"], e["hostel"]))
     total = sum(e["orders"] for e in out)
-    return {"date": d.isoformat(), "drops": out, "orders": total,
-            "avg_orders_per_drop": round(total / len(out), 1) if out else 0, "target": rules.TARGET_ORDERS_PER_GATE_DROP,
-            "rider_capacity": rules.RIDER_CAPACITY_PER_DROP}
+    return {"date": d.isoformat(), "drops": out, "orders": total, "avg_orders_per_drop": round(total / len(out), 1) if out else 0,
+            "target": rules.TARGET_ORDERS_PER_GATE_DROP, "rider_capacity": rules.RIDER_CAPACITY_PER_DROP}
 
 
+# ------------------------------------------------------------------ partner quality
 def partner_quality() -> dict:
-    now = clock.now()
-    since = (now.date() - timedelta(days=28)).isoformat()
+    since = (clock.now().date() - timedelta(days=28)).isoformat()
     rows = db.q("SELECT restaurant_id, rating FROM plan_meals WHERE rating IS NOT NULL AND meal_date >= ?", (since,))
     agg: dict[str, list[int]] = defaultdict(list)
     for r in rows:
@@ -169,27 +197,57 @@ def partner_quality() -> dict:
     eligible = [r for r in out if r["ratings"] >= 10]
     if eligible:
         eligible[-1]["replace"] = True
-    return {"partners": out, "window_days": 28, "rule": "Weekly: the lowest-rated partner (10+ ratings) is replaced.",
+    return {"partners": out, "window_days": 28, "rule": "Each week, the lowest-rated partner with 10 or more ratings is reviewed.",
             "avg_rating": round(sum(r["rating"] for r in rows) / len(rows), 2) if rows else None}
 
 
+# ------------------------------------------------------------------ unit economics of the reward ladder
+def ladder_rewards(orders_by_week: list[int], run_days: int) -> list[dict]:
+    """Face value of everything a student earns over a spell of good weeks, straight from rules.py."""
+    streak = sum(rules.streak_coupon(w) for w in range(1, len(orders_by_week) + 1))
+    total = sum(orders_by_week)
+    badges = sum(b.bonus_value_rs for b in rules.BADGES if total >= b.orders)
+    run = sum(b.value_rs for b in rules.RUN_BONUSES if run_days >= b.days)
+    return [{"part": "Streak coupons", "rs": streak}, {"part": "Badge rewards", "rs": badges}, {"part": "Daily Run bonuses", "rs": run}]
+
+
+PATTERNS = (
+    {"key": "steady", "name": "Steady: 2 orders a week, 10 weeks", "weeks": [2] * 10, "run_days": 0},
+    {"key": "regular", "name": "Regular: 3 orders a week, 10 weeks", "weeks": [3] * 10, "run_days": 0},
+    {"key": "run", "name": "Daily Run: every day for 4 weeks and 2 days", "weeks": [7] * 4 + [2], "run_days": 30},
+)
+
+
 def economics(margin_pct: float = rules.CONTRIBUTION_MARGIN_PCT, order_rs: float = rules.TYPICAL_ORDER_RS,
-              meal_rs: float = rules.TYPICAL_MESS_SHIELD_MEAL_RS, cofund_pct: float = rules.DINEOUT_COFUND_PCT) -> dict:
+              redemption_pct: float = rules.REWARD_REDEMPTION_PCT, cofund_pct: float = rules.REWARD_COFUND_PCT,
+              baseline_per_week: float = rules.BASELINE_ORDERS_PER_WEEK) -> dict:
+    """Does the ladder pay for itself? Reward cost against the contribution of orders that would not have happened."""
     m_order = order_rs * margin_pct / 100
-    m_meal = meal_rs * margin_pct / 100
+    share = redemption_pct / 100 * (1 - cofund_pct / 100)
     out = []
-    for b in rules.BADGES:
-        cost = b.bonus_value_rs if b.bonus_channel == "instamart" else b.bonus_value_rs * (1 - cofund_pct / 100)
-        out.append({"badge": b.name, "swiggy_cost_rs": round(cost, 1),
-                    "extra_orders_needed_order": math.ceil(cost / m_order) if m_order > 0 else None,
-                    "extra_orders_needed_meal": math.ceil(cost / m_meal) if m_meal > 0 else None,
-                    "extra_orders_streak_holder_4_weeks": "Up to 6",
-                    "clears_if_half_new": (6 * 0.5) >= math.ceil(cost / m_order) if m_order > 0 else False})
-    return {"margin_per_order_rs": round(m_order, 2), "margin_per_meal_rs": round(m_meal, 2), "badges": out,
-            "inputs": {"margin_pct": margin_pct, "order_rs": order_rs, "meal_rs": meal_rs, "cofund_pct": cofund_pct},
-            "stop_rule": f"If reward cost per extra order exceeds ₹{rules.STOP_RULE_RS_PER_EXTRA_ORDER} by week {rules.STOP_RULE_CHECK_WEEK}, cut the Gold bonus."}
+    for p in PATTERNS:
+        parts = ladder_rewards(p["weeks"], p["run_days"])
+        face = sum(x["rs"] for x in parts)
+        orders = sum(p["weeks"])
+        extra = max(0.0, orders - baseline_per_week * len(p["weeks"]))
+        earned, cost = extra * m_order, face * share
+        out.append({"key": p["key"], "name": p["name"], "orders": orders, "extra_orders": round(extra, 1), "parts": parts, "face_rs": face,
+                    "contribution_rs": round(earned), "cost_rs": round(cost), "net_rs": round(earned) - round(cost),
+                    "full_cost_net_rs": round(earned) - face,       # every reward used and paid by Swiggy alone
+                    "cost_per_extra_order_rs": round(cost / extra, 1) if extra else None, "pays": earned >= cost,
+                    # the largest share of face value Swiggy can carry before the pattern loses money
+                    "breakeven_share_pct": round(min(1.0, earned / face) * 100) if face else 100})
+    meal = rules.TYPICAL_TIFFIN_MEAL_RS
+    tiffin = [{"badge": b.name, "pct": b.tiffin_pct, "discount_rs": round(meal * b.tiffin_pct / 100, 1),
+               "contribution_rs": round(meal * margin_pct / 100, 1)} for b in rules.BADGES]
+    return {"margin_per_order_rs": round(m_order, 1), "swiggy_share_pct": round(share * 100), "patterns": out, "tiffin": tiffin, "tiffin_meal_rs": meal,
+            "inputs": {"margin_pct": margin_pct, "order_rs": order_rs, "redemption_pct": redemption_pct, "cofund_pct": cofund_pct,
+                       "baseline_per_week": baseline_per_week},
+            "stop_rule": f"If rewards cost more than ₹{rules.STOP_RULE_RS_PER_EXTRA_ORDER:g} per extra order by week "
+                         f"{rules.STOP_RULE_CHECK_WEEK}, cut the Daily Run bonuses first."}
 
 
+# ------------------------------------------------------------------ overview and MCP log
 def mcp_log(limit: int = 50) -> list[dict]:
     rows = db.q("SELECT * FROM mcp_calls ORDER BY id DESC LIMIT ?", (min(limit, 200),))
     return [{**r, "args": json.loads(r["args"]), "ok": bool(r["ok"])} for r in rows]
@@ -198,12 +256,14 @@ def mcp_log(limit: int = 50) -> list[dict]:
 def overview() -> dict:
     now = clock.now()
     ws = week_start(now)
-    enrolled = db.one("SELECT COUNT(*) AS n FROM students WHERE onboarded = 1")["n"]
-    light = db.one("SELECT COUNT(*) AS n FROM students WHERE onboarded = 1 AND orders_last_month <= ?", (rules.LIGHT_USER_MAX_ORDERS_LAST_MONTH,))["n"]
-    week_meals = db.q("SELECT * FROM plan_meals WHERE meal_date >= ? AND meal_date < ?", (ws.isoformat(), (ws + timedelta(days=7)).isoformat()))
-    active = [m for m in week_meals if not m["skipped"]]
-    subs = len({m["student_id"] for m in active})
-    return {"now": now.isoformat(), "enrolled": enrolled, "light_users": light, "meals_this_week": len(active),
-            "subscribers_this_week": subs, "skipped_this_week": len(week_meals) - len(active),
-            "gmv_this_week_rs": round(sum(m["price_rs"] for m in active), 0)}
-
+    one = lambda sql, *a: db.one(sql, a)["n"]  # noqa: E731
+    week = db.q("SELECT student_id, mode, skipped, price_rs FROM plan_meals WHERE meal_date >= ? AND meal_date < ?",
+                (ws.isoformat(), (ws + timedelta(days=7)).isoformat()))
+    active = [m for m in week if not m["skipped"]]
+    return {"now": now.isoformat(), "enrolled": one("SELECT COUNT(*) AS n FROM students WHERE onboarded = 1"),
+            "light_users": one("SELECT COUNT(*) AS n FROM students WHERE onboarded = 1 AND orders_last_month <= ?",
+                               rules.LIGHT_USER_MAX_ORDERS_LAST_MONTH),
+            "tiffin_meals": len(active), "tiffin_students": len({m["student_id"] for m in active}),
+            "leave_meals": sum(m["mode"] == "leave" for m in active), "full_meals": sum(m["mode"] == "full" for m in active),
+            "skipped": len(week) - len(active), "tiffin_value_rs": round(sum(m["price_rs"] for m in active)),
+            "tomorrow": {k: v for k, v in night_before().items() if k in ("date", "day_name", "final", "cutoff", "plates_not_cooked", "tiffin_meals")}}

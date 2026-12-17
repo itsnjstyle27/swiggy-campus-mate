@@ -26,7 +26,7 @@ _load_dotenv()
 
 @dataclass(frozen=True)
 class Settings:
-    db_path: Path = Path(os.getenv("APP_DB_PATH", str(DATA_DIR / "app.db")))
+    db_path: Path = Path(os.getenv("APP_DB_PATH", str(DATA_DIR / "league.db")))
     model_dir: Path = Path(os.getenv("APP_MODEL_DIR", str(DATA_DIR / "models")))
     # "simulated": our local server that mirrors Swiggy's MCP tool schemas.
     # "live": https://mcp.swiggy.com (needs a Builders Club sign-in via /api/mcp/oauth/start).

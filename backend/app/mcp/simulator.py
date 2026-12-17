@@ -175,7 +175,7 @@ def _tool_get_food_cart(a: dict, session: str) -> dict:
 def _tool_fetch_food_coupons(a: dict) -> dict:
     return {"data": {"coupon_sections": [{"title": "Student offers", "coupons": [
         {"id": "STUDENT40", "applicable": True, "description": "40% off up to ₹80 for verified students"},
-        {"id": "MESSSHIELD10", "applicable": True, "description": "10% off pre-booked gate-drop meals"},
+        {"id": "TIFFIN10", "applicable": True, "description": "10% off Tiffin meals booked the night before"},
     ]}]}}
 
 

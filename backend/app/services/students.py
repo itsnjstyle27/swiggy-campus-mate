@@ -9,7 +9,8 @@ from .. import clock, db
 from ..domain.timeutil import week_start
 from ..ml.dishes import COMMON_DISLIKES
 
-EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.(edu|ac\.in|edu\.in|org|in|com)$", re.I)
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.(edu|ac\.in|edu\.in)$", re.I)  # college domains only
+BACKGROUND = ("arjun", "sara")  # partners of the demo students, not offered on the start screen
 ALLOWED_CUISINES = ["North Indian", "South Indian", "Biryani", "Chinese", "Rolls", "Healthy", "Thali", "Bengali"]
 
 
@@ -21,8 +22,15 @@ class Invalid(Exception):
     pass
 
 
+def college_email(email: str) -> str:
+    email = email.strip().lower()
+    if not EMAIL_RE.match(email):
+        raise Invalid("Use a college email that ends in .ac.in, .edu or .edu.in.")
+    return email
+
+
 def _row(sid: str) -> dict:
-    s = db.one("SELECT s.*, h.name AS hostel_name, h.gate AS hostel_gate FROM students s JOIN hostels h ON h.id = s.hostel_id WHERE s.id = ?", (sid,))
+    s = db.one("SELECT s.*, h.name AS hostel_name, h.gate AS hostel_gate, h.kind AS living FROM students s JOIN hostels h ON h.id = s.hostel_id WHERE s.id = ?", (sid,))
     if not s:
         raise NotFound("Student not found")
     s["dislikes"] = json.loads(s["dislikes"])
@@ -40,23 +48,30 @@ def get(sid: str) -> dict:
         p = db.one("SELECT id, name, verified FROM students WHERE id = ?", (s["partner_id"],))
         if p:
             partner = {"id": p["id"], "name": p["name"], "verified": bool(p["verified"])}
-    return {k: s[k] for k in ("id", "name", "email", "hostel_id", "hostel_name", "hostel_gate", "verified", "veg",
-                              "budget_max", "max_meals_per_week", "dislikes", "cuisines", "onboarded", "enrolled_week",
+    return {k: s[k] for k in ("id", "name", "email", "hostel_id", "hostel_name", "hostel_gate", "living", "verified", "veg",
+                              "budget_max", "dislikes", "cuisines", "onboarded", "enrolled_week",
                               "orders_last_month", "partner_since")} | {"partner": partner}
 
 
+BLURBS = {
+    "riya": "Hostel. One order away from Silver, streak week 5 and Run day 10",
+    "dev": "PG resident with no mess. Plan a Full Tiffin week",
+    "ananya": "Hostel. Missed last week: revive it with a Backlog or lose the streak",
+    "rohan": "Hostel. Gold badge, busy week: borrow an order with Proxy",
+    "kavya": "New student: sign up and verify",
+}
+
+
 def personas() -> list[dict]:
-    rows = db.q("SELECT s.id, s.name, s.hostel_id, h.name AS hostel_name, s.onboarded FROM students s JOIN hostels h ON h.id = s.hostel_id "
-                "WHERE s.is_demo = 1 ORDER BY s.created_at, s.name")
-    blurbs = {"riya": "Bronze, streak 7: one good week from Silver", "arjun": "Silver; Riya's Proxy partner",
-              "ananya": "Missed last week: save it with a Backlog", "rohan": "Gold: 15% off and 3 Backlogs",
-              "kavya": "New student: sign up and verify"}
-    return [{**r, "onboarded": bool(r["onboarded"]), "blurb": blurbs.get(r["id"], "")} for r in rows]
+    rows = db.q("SELECT s.id, s.name, s.hostel_id, h.name AS hostel_name, h.kind AS living, s.onboarded FROM students s "
+                "JOIN hostels h ON h.id = s.hostel_id WHERE s.is_demo = 1 ORDER BY s.rowid")
+    return [{**r, "onboarded": bool(r["onboarded"]), "blurb": BLURBS.get(r["id"], "Created in this demo")}
+            for r in rows if r["id"] not in BACKGROUND]
 
 
 def options() -> dict:
     return {"dislikes": COMMON_DISLIKES, "cuisines": ALLOWED_CUISINES,
-            "hostels": db.q("SELECT id, name, gate FROM hostels ORDER BY id")}
+            "hostels": db.q("SELECT id, name, gate, kind FROM hostels ORDER BY id")}
 
 
 def create(name: str, hostel_id: str) -> dict:
@@ -64,7 +79,7 @@ def create(name: str, hostel_id: str) -> dict:
     if not 2 <= len(name) <= 60:
         raise Invalid("Enter your name (2-60 characters).")
     if not db.one("SELECT id FROM hostels WHERE id = ?", (hostel_id,)):
-        raise Invalid("Pick your hostel.")
+        raise Invalid("Pick where you live.")
     sid = "s" + secrets.token_hex(4)
     with db.tx() as c:
         c.execute("INSERT INTO students(id, name, hostel_id, verified, is_demo, onboarded, created_at) VALUES (?,?,?,0,1,0,?)",
@@ -74,9 +89,9 @@ def create(name: str, hostel_id: str) -> dict:
 
 def start_verification(sid: str, email: str) -> dict:
     """Simulated Student Rewards check. Production reuses Student Rewards (college email or ID card)."""
-    email = email.strip().lower()
-    if not EMAIL_RE.match(email):
-        raise Invalid("Use your college email, for example name@college.edu.")
+    email = college_email(email)
+    if db.one("SELECT 1 AS x FROM students WHERE email = ? AND id != ?", (email, sid)):
+        raise Invalid("That email is already on Student Rewards.")
     code = f"{secrets.randbelow(10**6):06d}"
     db.kv_set(f"otp:{sid}", {"email": email, "code": code})
     # No mail is sent in the prototype; the code is returned so the demo can show it.
@@ -95,7 +110,7 @@ def confirm_verification(sid: str, code: str) -> dict:
 
 def update_preferences(sid: str, *, veg: bool | None = None, dislikes: list[str] | None = None,
                        cuisines: list[str] | None = None, budget_max: int | None = None,
-                       max_meals_per_week: int | None = None, finish_onboarding: bool = False) -> dict:
+                       finish_onboarding: bool = False) -> dict:
     s = _row(sid)
     fields: dict = {}
     if veg is not None:
@@ -111,10 +126,6 @@ def update_preferences(sid: str, *, veg: bool | None = None, dislikes: list[str]
         if not 99 <= budget_max <= 149:
             raise Invalid("Budget must be between ₹99 and ₹149 a meal.")
         fields["budget_max"] = budget_max
-    if max_meals_per_week is not None:
-        if not 0 <= max_meals_per_week <= 3:
-            raise Invalid("Mess Shield replaces up to 3 meals a week.")
-        fields["max_meals_per_week"] = max_meals_per_week
     if finish_onboarding:
         if not s["verified"]:
             raise Invalid("Verify your college email first.")

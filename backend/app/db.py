@@ -1,4 +1,4 @@
-"""SQLite data store: students, streak facts, menus, ratings, plans, wallet, MCP log."""
+"""SQLite data store: students, League facts and rewards, mess menus, Tiffin plans, wallet, MCP log."""
 from __future__ import annotations
 
 import json
@@ -18,8 +18,10 @@ CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 -- Swiggy MCP results kept across restarts: served fresh within their TTL, and as a fallback when Swiggy is busy.
 CREATE TABLE IF NOT EXISTS mcp_cache (key TEXT PRIMARY KEY, saved_at REAL NOT NULL, data TEXT NOT NULL);
 
+-- Where students live and where the rider drops. Only kind = 'hostel' has a mess.
 CREATE TABLE IF NOT EXISTS hostels (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, gate TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'hostel',   -- hostel | pg | day
   residents INTEGER NOT NULL, in_programme INTEGER NOT NULL DEFAULT 1
 );
 
@@ -32,7 +34,6 @@ CREATE TABLE IF NOT EXISTS students (
   is_demo INTEGER NOT NULL DEFAULT 0,
   veg INTEGER NOT NULL DEFAULT 0,
   budget_max INTEGER NOT NULL DEFAULT 149,
-  max_meals_per_week INTEGER NOT NULL DEFAULT 3,
   dislikes TEXT NOT NULL DEFAULT '[]',
   cuisines TEXT NOT NULL DEFAULT '[]',
   skip_propensity REAL NOT NULL DEFAULT 0.15,
@@ -51,9 +52,10 @@ CREATE TABLE IF NOT EXISTS orders (
   restaurant_id TEXT NOT NULL,
   restaurant_name TEXT NOT NULL,
   amount_rs REAL NOT NULL,
-  source TEXT NOT NULL,          -- app | mess_shield
   items TEXT NOT NULL DEFAULT '[]',
   purpose TEXT NOT NULL DEFAULT 'regular',  -- regular | backlog
+  coupon_rs REAL NOT NULL DEFAULT 0,        -- League coupon used on this order
+  paid_rs REAL,                             -- the whole bill, after the coupon
   simulated INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS ix_orders_student ON orders(student_id, placed_at);
@@ -79,14 +81,23 @@ CREATE TABLE IF NOT EXISTS backlogs (
 CREATE TABLE IF NOT EXISTS referrals (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   referrer_id TEXT NOT NULL, friend_name TEXT NOT NULL, friend_email TEXT NOT NULL,
-  friend_student_id TEXT, created_at TEXT NOT NULL
+  friend_student_id TEXT, saves_week TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'invited',   -- invited | ordered
+  created_at TEXT NOT NULL
 );
 
+-- Every League reward. `key` names the moment that earned it, so recomputing a streak never pays twice.
 CREATE TABLE IF NOT EXISTS rewards (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  student_id TEXT NOT NULL, badge TEXT NOT NULL, label TEXT NOT NULL,
-  value_rs INTEGER NOT NULL, channel TEXT NOT NULL, code TEXT NOT NULL,
-  granted_at TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0, UNIQUE(student_id, badge)
+  student_id TEXT NOT NULL,
+  key TEXT NOT NULL,             -- streak:<week> | badge:<badge> | run:<start>:<days>
+  kind TEXT NOT NULL,            -- streak | badge | run
+  badge TEXT, title TEXT NOT NULL, label TEXT NOT NULL,
+  value_rs INTEGER NOT NULL,
+  channel TEXT NOT NULL,         -- food | food_free | instamart | dineout | gift
+  code TEXT NOT NULL, granted_at TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0,
+  used_at TEXT, used_order_id INTEGER,
+  UNIQUE(student_id, key)
 );
 
 CREATE TABLE IF NOT EXISTS mess_menus (
@@ -109,18 +120,25 @@ CREATE TABLE IF NOT EXISTS dish_ratings (
   PRIMARY KEY (hostel_id, dish)
 );
 
-CREATE TABLE IF NOT EXISTS plans (
+-- One booking: a Full Tiffin plan, or a set of Meal Leave replacements booked together.
+CREATE TABLE IF NOT EXISTS tiffin_plans (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  student_id TEXT NOT NULL, week_start TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'active',
-  created_at TEXT NOT NULL,
-  UNIQUE(student_id, week_start)
+  student_id TEXT NOT NULL,
+  mode TEXT NOT NULL,            -- full | leave
+  period TEXT,                   -- week | month (full only)
+  restaurant_id TEXT, restaurant_name TEXT,
+  starts TEXT NOT NULL, ends TEXT NOT NULL,
+  meals INTEGER NOT NULL, rate_rs REAL, total_rs REAL NOT NULL, badge_pct INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS ix_tiffin_plans_student ON tiffin_plans(student_id, ends);
 
 CREATE TABLE IF NOT EXISTS plan_meals (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  plan_id INTEGER NOT NULL REFERENCES plans(id),
+  plan_id INTEGER NOT NULL REFERENCES tiffin_plans(id),
   student_id TEXT NOT NULL,
+  mode TEXT NOT NULL,            -- full | leave
+  instead_of TEXT NOT NULL DEFAULT '[]',  -- leave: the mess dishes this meal replaces
   meal_date TEXT NOT NULL, meal TEXT NOT NULL, slot TEXT NOT NULL,
   restaurant_id TEXT NOT NULL, restaurant_name TEXT NOT NULL,
   item_id TEXT NOT NULL, item_name TEXT NOT NULL, is_veg INTEGER NOT NULL,
@@ -152,6 +170,7 @@ CREATE TABLE IF NOT EXISTS oauth_tokens (
 
 _lock = threading.RLock()
 _conn: sqlite3.Connection | None = None
+_snapshot: sqlite3.Connection | None = None
 
 
 def connect() -> sqlite3.Connection:
@@ -161,6 +180,8 @@ def connect() -> sqlite3.Connection:
             _conn = sqlite3.connect(settings.db_path, check_same_thread=False, isolation_level=None)
             _conn.row_factory = sqlite3.Row
             _conn.executescript(SCHEMA)
+            if "paid_rs" not in {r[1] for r in _conn.execute("PRAGMA table_info(orders)")}:
+                _conn.execute("ALTER TABLE orders ADD COLUMN paid_rs REAL")   # databases made before this column
         return _conn
 
 
@@ -170,6 +191,22 @@ def reset_connection() -> None:
         if _conn is not None:
             _conn.close()
         _conn = None
+
+
+def take_snapshot() -> None:
+    """Keep a copy of the fresh demo campus in memory, so a reset takes milliseconds instead of seconds."""
+    global _snapshot
+    with _lock:
+        _snapshot = sqlite3.connect(":memory:", check_same_thread=False)
+        connect().backup(_snapshot)
+
+
+def restore_snapshot() -> bool:
+    with _lock:
+        if _snapshot is None:
+            return False
+        _snapshot.backup(connect())
+        return True
 
 
 @contextmanager

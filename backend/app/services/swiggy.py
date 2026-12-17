@@ -19,6 +19,7 @@ import json
 import logging
 import threading
 import time
+from collections import defaultdict
 
 from .. import db
 from ..config import settings
@@ -109,8 +110,16 @@ def _sample(server: str, tool: str, args: dict) -> dict:
         return {}
 
 
+_reading: dict[str, threading.Lock] = defaultdict(threading.Lock)
+
+
 def read(server: str, tool: str, args: dict, *, ttl: int | None = None) -> dict:
     """A read-only MCP call through the saved results, the cooldown and the fallback."""
+    with _reading[_key(server, tool, args)]:    # two screens asking for the same thing share one call to Swiggy
+        return _read(server, tool, args, ttl)
+
+
+def _read(server: str, tool: str, args: dict, ttl: int | None) -> dict:
     live = settings.mcp_mode == "live"
     ttl = ttl or (LIVE_TTL_S if live else SIM_TTL_S)
     key = _key(server, tool, args)

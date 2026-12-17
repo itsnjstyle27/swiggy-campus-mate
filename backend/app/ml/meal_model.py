@@ -164,7 +164,7 @@ def train(seed: int | None = None) -> dict:
     card = {
         "model": "Logistic regression (production)",
         "trained_at": datetime.now().isoformat(timespec="seconds"),
-        "data": "SIMULATED: generated from a documented process (ml/synth.py). Replace with the mess-menu "
+        "data": "Generated from a documented process (ml/synth.py). Replace with the mess-menu "
                 "rating survey and order screenshots from the research plan before any real decision.",
         "rows": int(len(y)), "train_rows": int(len(tr)), "test_rows": int(len(te)),
         "students_train": int(len(set(groups[tr]))), "students_test": int(len(set(groups[te]))),
@@ -178,7 +178,7 @@ def train(seed: int | None = None) -> dict:
         "decision": ("Keep LR: challenger ROC AUC gain "
                      f"{m_gb['roc_auc'] - m_lr['roc_auc']:+.3f} does not justify losing per-flag reasons."),
         "monitoring": ["Weekly: flag rate per hostel vs expected", "Calibration on delivered vs skipped plan meals",
-                       "Population stability of min_rating and skip_history", "Share of flags a student un-shields"],
+                       "Population stability of min_rating and skip_history", "Share of suggested meals a student un-ticks"],
     }
     joblib.dump({"pipeline": lr, "features": FEATURES, "mean": scaler.mean_.tolist(), "scale": scaler.scale_.tolist(),
                  "coef": clf.coef_[0].tolist(), "intercept": float(clf.intercept_[0])}, settings.model_dir / MODEL_FILE)

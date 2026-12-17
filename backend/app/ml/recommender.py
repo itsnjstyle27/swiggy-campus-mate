@@ -1,20 +1,21 @@
-"""Pick replacement dishes for flagged meals.
+"""Pick Tiffin dishes for a student.
 
-Candidates come from Swiggy Food MCP (search_menu), then pass hard rules from
-the business model and are ranked by a transparent score:
+Candidates come from Swiggy Food MCP (search_menu), pass hard rules, then are
+ranked by a transparent score:
 
-  hard rules  partner pool (within 3 km, open, in stock), veg preference,
-              no disliked ingredient, price after the 10% partner discount
-              within ₹99-149 and within the student's own budget
+  hard rules  in stock, veg preference, no disliked ingredient, price after the
+              10% partner discount within ₹99-149 and within the student's budget
+              (the partner pool and the 3 km limit are checked by the Tiffin service)
   score       0.40 dish rating + 0.20 restaurant rating + 0.20 cuisine match
-              + 0.10 value (cheaper within band) + 0.10 bestseller
+              + 0.10 value (cheaper within the band) + 0.10 bestseller
               - 0.05 per km beyond 1.5 km
-  assignment  one restaurant per meal and a different restaurant every meal
-              of the week (greedy, most-likely-skipped meal picks first)
+  assignment  a different restaurant for every meal while there are enough of
+              them; the meal most likely to be skipped picks first
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import asdict, dataclass
 
 from ..domain import rules
 from .dishes import disliked_in, is_non_veg
@@ -30,19 +31,16 @@ CUISINE_QUERIES = {
     "Bengali": ["kathi", "fish curry"],
 }
 DEFAULT_QUERIES = ["thali", "rajma", "biryani", "dosa", "roll", "bowl", "noodles", "paneer"]
+MAX_QUERIES = 10
 
 
-def queries_for(cuisines: list[str], meal: str) -> list[str]:
-    qs: list[str] = []
-    for c in cuisines:
-        qs += CUISINE_QUERIES.get(c, [])
-    qs += DEFAULT_QUERIES
-    seen, out = set(), []
-    for q in qs:
-        if q not in seen:
-            seen.add(q)
-            out.append(q)
-    return out[:8]
+def cuisine_queries(cuisines: list[str]) -> list[str]:
+    return list(dict.fromkeys(q for c in cuisines for q in CUISINE_QUERIES.get(c, [])))
+
+
+def queries_for(cuisines: list[str]) -> list[str]:
+    """The student's cuisines first, then broad searches."""
+    return list(dict.fromkeys(cuisine_queries(cuisines) + DEFAULT_QUERIES))[:MAX_QUERIES]
 
 
 @dataclass
@@ -52,82 +50,71 @@ class Candidate:
     restaurant_id: str
     restaurant_name: str
     menu_price: float
-    price_after_partner: float
     price_rs: float
     is_veg: bool
     rating: float
-    restaurant_rating: float
-    distance_km: float
-    eta_min: int
+    distance_km: float | None
     bestseller: bool
     score: float
     why: list[str]
 
     def as_dict(self) -> dict:
-        return self.__dict__.copy()
+        return asdict(self)
 
 
-def price_for(menu_price: float, badge_pct: int) -> tuple[float, float]:
+def price_for(menu_price: float, badge_pct: int) -> tuple[int, int]:
+    """(after the 10% partner discount, after the League badge on top)."""
     after_partner = round(menu_price * (1 - rules.PARTNER_DISCOUNT_PCT / 100))
-    final = round(after_partner * (1 - badge_pct / 100))
-    return after_partner, final
+    return after_partner, round(after_partner * (1 - badge_pct / 100))
 
 
-def eligible(item: dict, rest: dict, *, veg: bool, dislikes: list[str], budget_max: int) -> tuple[bool, str]:
-    if rest is None or rest.get("availabilityStatus", "OPEN") != "OPEN":
-        return False, "closed"
-    if float(rest.get("distanceKm", 99)) > rules.PARTNER_RADIUS_KM:
-        return False, "too far"
-    if not item.get("inStock", 1):
+def in_band(menu_price: float) -> bool:
+    return rules.TIFFIN_PRICE_MIN_RS <= price_for(menu_price, 0)[0] <= rules.TIFFIN_PRICE_MAX_RS
+
+
+def eligible(dish: dict, *, veg: bool, dislikes: list[str], budget_max: int) -> tuple[bool, str]:
+    if not dish.get("inStock", 1):
         return False, "out of stock"
-    if veg and (not item.get("isVeg") or is_non_veg(item["name"])):
+    if veg and (not dish.get("isVeg") or is_non_veg(dish["name"])):
         return False, "not veg"
-    if disliked_in(item["name"] + " " + item.get("description", ""), dislikes):
-        return False, "has a disliked ingredient"
-    after_partner, _ = price_for(float(item["price"]), 0)
-    if not (rules.MESS_SHIELD_PRICE_MIN_RS <= after_partner <= rules.MESS_SHIELD_PRICE_MAX_RS):
-        return False, "outside ₹99-149"
-    if after_partner > budget_max:
+    if disliked_in(dish["name"] + " " + dish.get("description", ""), dislikes):
+        return False, "has something you don't eat"
+    if not in_band(float(dish["price"])):
+        return False, f"outside ₹{rules.TIFFIN_PRICE_MIN_RS}-{rules.TIFFIN_PRICE_MAX_RS}"
+    if price_for(float(dish["price"]), 0)[0] > budget_max:
         return False, "over your budget"
     return True, ""
 
 
-def score(item: dict, rest: dict, cuisines: list[str], badge_pct: int) -> Candidate:
-    after_partner, final = price_for(float(item["price"]), badge_pct)
-    rating = float(item.get("rating") or rest.get("avgRating") or 4.0)
-    rrating = float(rest.get("avgRating") or 4.0)
-    cuisine_match = 1.0 if set(rest.get("cuisines", [])) & set(cuisines) else 0.0
-    value = 1 - (after_partner - rules.MESS_SHIELD_PRICE_MIN_RS) / (rules.MESS_SHIELD_PRICE_MAX_RS - rules.MESS_SHIELD_PRICE_MIN_RS)
-    dist = float(rest.get("distanceKm", 2.0))
-    s = (0.40 * (rating - 3) / 2 + 0.20 * (rrating - 3) / 2 + 0.20 * cuisine_match + 0.10 * value
-         + 0.10 * (1.0 if item.get("isBestseller") else 0.0) - 0.05 * max(0.0, dist - 1.5))
-    why = []
-    if item.get("isBestseller"):
-        why.append("Bestseller")
-    if cuisine_match:
-        why.append("Matches your cuisines")
-    why.append(f"{rating:.1f}★ dish")
-    return Candidate(item["menu_item_id"], item["name"], item["restaurant_id"], item["restaurant_name"],
-                     float(item["price"]), after_partner, final, bool(item.get("isVeg")), rating, rrating, dist,
-                     int(rest.get("deliveryTimeMinutes", 30)), bool(item.get("isBestseller")), round(s, 4), why)
+def score(dish: dict, badge_pct: int) -> Candidate:
+    after_partner, final = price_for(float(dish["price"]), badge_pct)
+    rrating = float(dish.get("restaurantRating") or 4.0)
+    rating = float(dish.get("rating") or rrating)
+    match = bool(dish.get("matches_cuisine"))
+    best = bool(dish.get("isBestseller"))
+    dist = dish.get("distanceKm")
+    value = 1 - (after_partner - rules.TIFFIN_PRICE_MIN_RS) / (rules.TIFFIN_PRICE_MAX_RS - rules.TIFFIN_PRICE_MIN_RS)
+    s = (0.40 * (rating - 3) / 2 + 0.20 * (rrating - 3) / 2 + 0.20 * match + 0.10 * value + 0.10 * best
+         - 0.05 * max(0.0, (2.0 if dist is None else float(dist)) - 1.5))
+    why = [w for w, on in (("Bestseller", best), ("Matches your cuisines", match)) if on] + [f"Rated {rating:.1f}"]
+    return Candidate(dish["id"], dish["name"], dish["restaurantId"], dish["restaurantName"], float(dish["price"]), final,
+                     bool(dish.get("isVeg")), rating, dist, best, round(s, 4), why)
 
 
-def assign(meals: list[dict], candidates: list[Candidate], k_alternatives: int = 3) -> list[dict]:
-    """meals: [{key, p_skip}] in any order. Returns picks with alternatives, distinct restaurants."""
-    used: set[str] = set()
-    ranked = sorted(candidates, key=lambda c: -c.score)
+def assign(meals: list[dict], candidates: list[Candidate], alternatives: int = 4) -> list[dict]:
+    """meals: [{key, p_skip}] in any order. Each gets a pick and alternatives from different restaurants."""
+    by_rest: dict[str, list[Candidate]] = {}
+    for c in sorted(candidates, key=lambda c: -c.score):
+        by_rest.setdefault(c.restaurant_id, []).append(c)
+    rest_uses: Counter[str] = Counter()
+    dish_uses: Counter[str] = Counter()
     out = {}
     for m in sorted(meals, key=lambda m: -m["p_skip"]):
-        best_per_rest: dict[str, Candidate] = {}
-        for c in ranked:
-            if c.restaurant_id not in best_per_rest:
-                best_per_rest[c.restaurant_id] = c
-        # One restaurant per meal, all week: never repeat. An exhausted pool yields no pick, and the UI says so.
-        options = [c for c in best_per_rest.values() if c.restaurant_id not in used]
-        options.sort(key=lambda c: -c.score)
-        pick = options[0] if options else None
-        if pick:
-            used.add(pick.restaurant_id)
-        out[m["key"]] = {"pick": pick.as_dict() if pick else None,
-                         "alternatives": [c.as_dict() for c in options[1:1 + k_alternatives]]}
+        # Each restaurant's freshest, best dish. Restaurants already picked go to the back of the list.
+        best = [min(cs, key=lambda c: (dish_uses[c.item_id], -c.score)) for cs in by_rest.values()]
+        best.sort(key=lambda c: (rest_uses[c.restaurant_id], -c.score))
+        if best:
+            rest_uses[best[0].restaurant_id] += 1
+            dish_uses[best[0].item_id] += 1
+        out[m["key"]] = {"pick": best[0].as_dict() if best else None, "alternatives": [c.as_dict() for c in best[1:1 + alternatives]]}
     return [{"key": m["key"], **out[m["key"]]} for m in meals]

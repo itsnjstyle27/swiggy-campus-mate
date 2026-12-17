@@ -35,7 +35,7 @@ def _client_id() -> str:
     if row and row.get("client_id"):
         return row["client_id"]
     resp = httpx.post(f"{settings.mcp_auth_base}/auth/register", json={
-        "client_name": "Mess Shield + Swiggy Attendance (prototype)",
+        "client_name": "Swiggy Campus League (prototype)",
         "redirect_uris": [_redirect_uri()],
         "grant_types": ["authorization_code", "refresh_token"],
         "response_types": ["code"],

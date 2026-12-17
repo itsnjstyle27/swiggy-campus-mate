@@ -18,7 +18,7 @@ from .. import clock, db
 from ..config import settings
 from ..domain.timeutil import DAY_NAMES
 from . import students
-from .mess_shield import MEALS_SHOWN, get_menu, resolve_week
+from .tiffin import MEALS_SHOWN, get_menu, resolve_week
 from .students import Invalid
 
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
@@ -133,6 +133,8 @@ def _clean(dishes: list[str]) -> list[str]:
 def save_week(sid: str, which: str, days: list[dict], source: str) -> dict:
     ws = resolve_week(which)
     s = students.get(sid)
+    if s["living"] != "hostel":
+        raise Invalid("Mess menus are for hostels. Full Tiffin doesn't need one.")
     if len(days) != 7:
         raise Invalid("A menu needs all 7 days.")
     if not any(_clean(d.get(m, [])) for d in days for m in ("lunch", "dinner")):
