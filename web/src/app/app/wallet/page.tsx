@@ -2,13 +2,15 @@
 
 import { useState } from 'react'
 
-import { ArrowDownLeft, ArrowUpRight, Loader2, PiggyBank } from 'lucide-react'
+import { ArrowDownLeft, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { Art, DishTile } from '@/components/app/art'
 import { ErrorBlock, LoadingBlock, SectionTitle } from '@/components/app/states'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { api, invalidate } from '@/lib/api'
+import { dishArt } from '@/lib/art'
 import { dayTime, rupees } from '@/lib/format'
 import { useApi } from '@/lib/use-api'
 import { cn } from '@/lib/utils'
@@ -19,7 +21,7 @@ export default function WalletPage() {
   const [busy, setBusy] = useState<number | null>(null)
 
   const topup = async (amount: number) => {
-    if (!Number.isFinite(amount) || amount < 50 || amount > 2000) return toast.error('Add between ₹50 and ₹2,000.')
+    if (!Number.isFinite(amount) || amount < 1 || amount > 6000) return toast.error('Add between ₹1 and ₹6,000.')
     setBusy(amount)
     try {
       await api('/wallet/topup', { method: 'POST', json: { amount } })
@@ -39,35 +41,35 @@ export default function WalletPage() {
 
   return (
     <div className='space-y-6'>
-      <div>
-        <h1 className='text-xl font-extrabold tracking-tight'>Mess Shield wallet</h1>
-        <p className='text-muted-foreground text-sm'>Meals are paid from here at each cut-off. Skipped meals are never charged.</p>
-      </div>
-      <section className='bg-foreground text-background rounded-3xl p-5'>
-        <p className='text-xs font-semibold opacity-70'>Available to book</p>
-        <p className='tabular mt-1 text-4xl font-extrabold tracking-tight'>{rupees(d.available_rs)}</p>
-        <div className='mt-4 grid grid-cols-2 gap-3 text-sm'>
-          <div>
-            <p className='text-xs opacity-70'>Balance</p>
-            <p className='tabular font-bold'>{rupees(d.balance_rs)}</p>
-          </div>
-          <div>
-            <p className='text-xs opacity-70'>Held for booked meals</p>
-            <p className='tabular font-bold'>{rupees(d.reserved_rs)}</p>
-          </div>
+      <section className='promo-rings relative overflow-hidden rounded-[1.5rem] bg-[#1e1f24] p-5 text-white'>
+        <div className='relative z-10'>
+          <p className='text-[13px] font-bold text-white/80'>Available to book</p>
+          <p className='tabular mt-1 text-[44px] leading-none font-extrabold tracking-[-0.03em]'>{rupees(d.available_rs)}</p>
+          <dl className='mt-5 flex gap-8 text-sm'>
+            <div>
+              <dt className='text-[12px] text-white/75'>Balance</dt>
+              <dd className='tabular font-bold'>{rupees(d.balance_rs)}</dd>
+            </div>
+            <div>
+              <dt className='text-[12px] text-white/75'>Held for booked meals</dt>
+              <dd className='tabular font-bold'>{rupees(d.held_rs)}</dd>
+            </div>
+          </dl>
         </div>
+        <Art name='tiffin' size={132} eager className='absolute top-1 -right-3' />
       </section>
-      {d.saved_by_skipping_rs > 0 && (
-        <p className='bg-success/10 text-success flex items-center gap-2 rounded-2xl px-3.5 py-2.5 text-sm font-semibold'>
-          <PiggyBank className='size-4' /> {rupees(d.saved_by_skipping_rs)} kept by skipping meals before cut-off
+      <p className='text-muted-foreground -mt-2 text-[13.5px] leading-snug'>Each meal is paid from here at 9 pm the night before. Skip it before that and it costs nothing.</p>
+      {d.kept_by_skipping_rs > 0 && (
+        <p className='bg-success/10 text-success rounded-2xl px-3.5 py-2.5 text-sm font-bold'>
+          {rupees(d.kept_by_skipping_rs)} kept by skipping meals in time
         </p>
       )}
 
       <section>
         <SectionTitle>Add money</SectionTitle>
         <div className='grid grid-cols-3 gap-2'>
-          {[149, 300, 500].map(v => (
-            <Button key={v} variant='outline' className='h-11' disabled={busy !== null} onClick={() => topup(v)}>
+          {[300, 500, 1000].map(v => (
+            <Button key={v} variant='outline' className='h-12 rounded-2xl text-[15px] font-bold' disabled={busy !== null} onClick={() => topup(v)}>
               {busy === v ? <Loader2 className='animate-spin' /> : `+${rupees(v)}`}
             </Button>
           ))}
@@ -79,8 +81,8 @@ export default function WalletPage() {
             topup(Number(custom))
           }}
         >
-          <Input type='number' inputMode='numeric' min={50} max={2000} placeholder='Other amount' value={custom} onChange={e => setCustom(e.target.value)} className='h-11' aria-label='Other amount in rupees' />
-          <Button type='submit' className='h-11' disabled={busy !== null || !custom}>
+          <Input type='number' inputMode='numeric' min={1} max={6000} placeholder='Other amount' value={custom} onChange={e => setCustom(e.target.value)} className='h-12 rounded-2xl' aria-label='Other amount in rupees' />
+          <Button type='submit' variant='brand' className='h-12 rounded-2xl px-6 font-bold' disabled={busy !== null || !custom}>
             Add
           </Button>
         </form>
@@ -92,15 +94,19 @@ export default function WalletPage() {
         {d.ledger.length === 0 ? (
           <p className='text-muted-foreground text-sm'>Nothing yet.</p>
         ) : (
-          <ul className='bg-card divide-y rounded-2xl border'>
+          <ul className='tile divide-y'>
             {d.ledger.map((t: any, i: number) => (
               <li key={i} className='flex items-center gap-3 px-3.5 py-2.5'>
-                <span className={cn('grid size-8 shrink-0 place-items-center rounded-full', t.amount_rs > 0 ? 'bg-success/15 text-success' : 'bg-muted')}>
-                  {t.amount_rs > 0 ? <ArrowDownLeft className='size-4' /> : <ArrowUpRight className='size-4' />}
-                </span>
+                {t.amount_rs > 0 ? (
+                  <span className='bg-success/15 text-success grid size-12 shrink-0 place-items-center rounded-2xl'>
+                    <ArrowDownLeft className='size-5' />
+                  </span>
+                ) : (
+                  <DishTile name={dishArt('', t.label)} size={48} className='rounded-2xl' />
+                )}
                 <span className='min-w-0 flex-1'>
-                  <span className='block truncate text-[13px] font-semibold'>{t.label}</span>
-                  <span className='text-muted-foreground block text-[11px]'>{dayTime(t.at)}</span>
+                  <span className='block truncate text-[14px] font-bold'>{t.label}</span>
+                  <span className='text-muted-foreground block text-[12px]'>{dayTime(t.at)}</span>
                 </span>
                 <span className={cn('tabular text-sm font-bold', t.amount_rs > 0 && 'text-success')}>{rupees(t.amount_rs, { sign: true })}</span>
               </li>

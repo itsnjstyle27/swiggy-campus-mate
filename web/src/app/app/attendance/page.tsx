@@ -1,11 +1,15 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 
-import { AlertTriangle, ArrowLeftRight, Check, Clock, Gift, HandHeart, Loader2, Megaphone, Minus, UserPlus, Users } from 'lucide-react'
+import { useRouter } from 'next/navigation'
+
+import { ArrowRight, Check, Clock, Loader2, Minus, UserPlus } from 'lucide-react'
 import { toast } from 'sonner'
 
-import { BadgeCelebration, BadgeIcon, WeekDots } from '@/components/app/attendance-bits'
+import { Art, DishTile } from '@/components/app/art'
+import { Stars } from '@/components/app/food-bits'
+import { BadgeIcon, RewardMoment, WeekDots } from '@/components/app/league-bits'
 import { VegMark } from '@/components/app/meal-row'
 import { ErrorBlock, LoadingBlock, SectionTitle } from '@/components/app/states'
 import { Button } from '@/components/ui/button'
@@ -13,373 +17,512 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { api, invalidate } from '@/lib/api'
-import { dayTime, deadline, relative, rupees, shortDate, time12, weekLabel } from '@/lib/format'
+import { dishArt, restaurantArt } from '@/lib/art'
+import { useCart } from '@/lib/cart'
+import { dayTime, deadline, relative, rupees, weekLabel } from '@/lib/format'
 import { useApi } from '@/lib/use-api'
 import { cn } from '@/lib/utils'
 
 const STATUS: Record<string, { label: string; cls: string }> = {
   met: { label: 'Present', cls: 'bg-success/15 text-success' },
-  saved: { label: 'Saved', cls: 'bg-accent text-primary' },
+  saved: { label: 'Revived', cls: 'bg-accent text-primary' },
   missed: { label: 'Missed', cls: 'bg-destructive/10 text-destructive' },
-  at_risk: { label: 'At risk', cls: 'bg-warning/20 text-[#8a5a00] dark:text-warning' },
-  pending_save: { label: 'At risk', cls: 'bg-warning/20 text-[#8a5a00] dark:text-warning' },
+  at_risk: { label: 'Revive it', cls: 'bg-warning/20 text-[#8a5a00] dark:text-warning' },
   in_progress: { label: 'This week', cls: 'bg-muted text-foreground' }
 }
 
+/** Run an API call, show the result as a toast and refresh every open view. */
+async function act(fn: () => Promise<unknown>, done: string) {
+  try {
+    await fn()
+    toast.success(done)
+    invalidate()
+    return true
+  } catch (e) {
+    toast.error((e as Error).message)
+    return false
+  }
+}
+
 export default function AttendancePage() {
-  const att = useApi<any>('/attendance')
+  const league = useApi<any>('/league')
   const [partnerOpen, setPartnerOpen] = useState(false)
-  const loaded = Boolean(att.data)
+  const loaded = Boolean(league.data)
   useEffect(() => {
-    if (loaded && window.location.hash === '#save') document.getElementById('save')?.scrollIntoView({ behavior: 'smooth' })
+    const id = window.location.hash.slice(1)
+    const t = loaded && id ? setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60) : undefined
+    return () => clearTimeout(t)
   }, [loaded])
 
-  if (att.loading && !att.data) return <LoadingBlock rows={5} />
-  if (att.error) return <ErrorBlock message={att.error.message} onRetry={att.reload} />
-  const a = att.data
+  if (league.loading && !league.data) return <LoadingBlock rows={5} />
+  if (league.error) return <ErrorBlock message={league.error.message} onRetry={league.reload} />
+  const a = league.data
   if (!a?.enrolled) return null
 
   return (
-    <div className='space-y-6'>
-      <BadgeCelebration rewards={a.rewards} />
-      <div>
-        <h1 className='text-xl font-extrabold tracking-tight'>Swiggy Attendance</h1>
-        <p className='text-muted-foreground text-sm'>
-          {a.target} orders a week keeps your streak. Orders of {rupees(149)}+ and Mess Shield meals count.
-        </p>
-      </div>
+    <div className='space-y-4'>
+      <RewardMoment rewards={a.rewards} />
+      {a.at_risk && <SaveSection a={a} />}
+      <StreakCard a={a} />
+      <RunCard a={a} />
+      <BadgeCard a={a} />
 
-      <section className='bg-card rounded-3xl border p-5'>
-        <div className='flex items-center gap-4'>
-          {a.badge ? <BadgeIcon badge={a.badge.key} size='lg' /> : <span className='bg-muted grid size-16 place-items-center rounded-full text-2xl font-extrabold'>{a.streak}</span>}
-          <div className='flex-1'>
-            <p className='text-2xl font-extrabold tracking-tight'>
-              {a.streak} week{a.streak === 1 ? '' : 's'} <span className='text-muted-foreground text-base font-semibold'>streak</span>
-            </p>
-            <p className='text-muted-foreground text-sm'>
-              {a.badge ? `${a.badge.name} badge · ${a.badge.perk_pct}% off Mess Shield` : 'No badge yet'}
-            </p>
-          </div>
-        </div>
-        <div className='bg-muted/60 mt-4 flex items-center justify-between rounded-2xl p-3'>
-          <div>
-            <p className='text-sm font-bold'>{a.this_week.needed === 0 ? 'This week: present' : `This week: ${a.this_week.needed} to go`}</p>
-            <p className='text-muted-foreground text-xs'>Closes {relative(a.this_week.closes_at, a.now)} (Sunday midnight)</p>
-          </div>
-          <WeekDots orders={a.this_week.orders} target={a.target} />
-        </div>
-        {a.this_week.items.length > 0 && (
-          <ul className='mt-3 space-y-1.5'>
-            {a.this_week.items.map((it: any, i: number) => (
-              <li key={i} className='flex items-center gap-2 text-[13px]'>
-                {it.counts ? <Check className='text-success size-4 shrink-0' /> : <Minus className='text-muted-foreground size-4 shrink-0' />}
-                <span className='min-w-0 flex-1 truncate'>
-                  {it.label}
-                  {it.note && <span className='text-muted-foreground'> · {it.note}</span>}
-                </span>
-                {it.amount_rs != null && <span className='tabular text-muted-foreground text-xs'>{rupees(it.amount_rs)}</span>}
-              </li>
-            ))}
-          </ul>
-        )}
-        {a.upcoming?.length > 0 && (
-          <ul className='mt-1.5 space-y-1.5'>
-            {a.upcoming.map((it: any, i: number) => (
-              <li key={i} className='text-muted-foreground flex items-center gap-2 text-[13px]'>
-                <Clock className='size-4 shrink-0' />
-                <span className='min-w-0 flex-1'>
-                  <span className='block truncate'>{it.label}</span>
-                  <span className='block text-[11px]'>Booked · counts once delivered, {dayTime(it.at)}</span>
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
+      <section className='space-y-3 pt-2'>
+        <SectionTitle>Two ways to save a streak</SectionTitle>
+        <ProxyCard a={a} onPickPartner={() => setPartnerOpen(true)} />
+        <BacklogCard a={a} />
       </section>
 
-      {a.at_risk && <SaveSection a={a} />}
-
-      <ProxyCard a={a} onPickPartner={() => setPartnerOpen(true)} />
-
-      <BadgeLadder a={a} />
-
-      <Rewards rewards={a.rewards} />
-
-      <section>
+      <section className='pt-2'>
         <SectionTitle>Register</SectionTitle>
-        <div className='bg-card divide-y rounded-2xl border'>
+        <div className='tile divide-y'>
           {a.register.map((w: any) => {
-            const s = STATUS[w.status] ?? STATUS.in_progress
+            const s = STATUS[w.status]
             return (
               <div key={w.week_start} className='flex items-center gap-3 px-3.5 py-2.5'>
                 <div className='min-w-0 flex-1'>
-                  <p className='text-[13px] font-semibold'>{weekLabel(w.week_start)}</p>
-                  <p className='text-muted-foreground truncate text-[11px]'>
+                  <p className='text-[13.5px] font-bold'>{weekLabel(w.week_start)}</p>
+                  <p className='text-muted-foreground text-[12px]'>
                     {w.orders} order{w.orders === 1 ? '' : 's'}
-                    {w.note ? ` · ${w.note}` : ''}
+                    {w.streak_after > 0 && w.status !== 'in_progress' && w.status !== 'at_risk' ? `, streak week ${w.streak_after}` : ''}
+                    {w.note ? `. ${w.note}` : ''}
                   </p>
                 </div>
-                <span className={cn('rounded-full px-2 py-0.5 text-[11px] font-bold', s.cls)}>{s.label}</span>
-                <span className='tabular text-muted-foreground w-6 text-right text-xs font-semibold'>{w.streak_after}</span>
+                {w.coupon_rs > 0 && <span className='tabular text-success text-[13px] font-bold'>+{rupees(w.coupon_rs)}</span>}
+                <span className={cn('w-[76px] rounded-full px-2 py-1 text-center text-[11px] font-bold', s.cls)}>{s.label}</span>
               </div>
             )
           })}
         </div>
-        <p className='text-muted-foreground mt-1.5 text-right text-[11px]'>Number on the right: your streak after that week</p>
       </section>
-
-      <HowItWorks a={a} />
 
       {partnerOpen && <PartnerSheet current={a.proxy.partner} onClose={() => setPartnerOpen(false)} />}
     </div>
   )
 }
 
-function SaveSection({ a }: { a: any }) {
-  const r = a.at_risk
-  const list = useApi<any[]>('/attendance/backlog/restaurants')
-  const [confirm, setConfirm] = useState<{ rest: any; item: any } | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [friend, setFriend] = useState({ name: '', email: '' })
+/* ------------------------------------------------------------------ Weekly Streak */
 
-  const order = async () => {
-    if (!confirm) return
-    setBusy(true)
-    try {
-      await api('/orders', {
-        method: 'POST',
-        json: { restaurant_id: confirm.rest.id, items: [{ menu_item_id: confirm.item.id, quantity: 1 }], purpose: 'backlog' }
-      })
-      toast.success('Week saved with a Backlog. Your streak is safe.')
-      setConfirm(null)
-      invalidate()
-    } catch (e) {
-      toast.error((e as Error).message)
-    } finally {
-      setBusy(false)
-    }
-  }
-  const refer = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setBusy(true)
-    try {
-      await api('/attendance/backlog/referral', { method: 'POST', json: friend })
-      toast.success(`${friend.name} joined and ordered. Week saved!`)
-      setFriend({ name: '', email: '' })
-      invalidate()
-    } catch (err) {
-      toast.error((err as Error).message)
-    } finally {
-      setBusy(false)
-    }
-  }
-
+function StreakCard({ a }: { a: any }) {
+  const wk = a.this_week
+  const items: any[] = wk.items
+  const top = a.coupon_ladder.at(-1).value_rs
   return (
-    <section id='save' className='border-warning/50 bg-warning/5 scroll-mt-20 rounded-3xl border p-4'>
-      <div className='flex items-start gap-3'>
-        <AlertTriangle className='text-warning mt-0.5 size-5 shrink-0' />
-        <div>
-          <p className='font-bold'>Save the week of {weekLabel(r.week_start)}</p>
-          <p className='text-muted-foreground text-sm'>
-            You missed the target. Use a Backlog by <b className='text-foreground'>{deadline(r.deadline)}</b> ({relative(r.deadline, a.now)}) or drop a badge
-            level. {r.backlogs_left} Backlog{r.backlogs_left === 1 ? '' : 's'} left this streak.
+    <section className='tile p-4' data-tour='streak'>
+      <div className='flex items-center'>
+        <div className='min-w-0 flex-1'>
+          <p className='text-muted-foreground text-[13px] font-bold'>Weekly Streak</p>
+          <p className='tabular mt-1 text-[46px] leading-none font-extrabold tracking-[-0.04em]'>
+            {a.streak} <span className='text-[19px] tracking-tight'>week{a.streak === 1 ? '' : 's'}</span>
           </p>
-        </div>
-      </div>
-
-      {r.backlogs_left > 0 && (
-        <>
-          <p className='mt-4 mb-2 text-sm font-bold'>Option 1 · Try a restaurant you&apos;ve never ordered from</p>
-          {list.loading && <LoadingBlock rows={2} />}
-          <div className='no-scrollbar -mx-4 flex gap-2.5 overflow-x-auto px-4 pb-1'>
-            {list.data?.map(rest => (
-              <div key={rest.id} className='bg-card w-60 shrink-0 rounded-2xl border p-3'>
-                <div className='flex items-start justify-between gap-2'>
-                  <p className='text-sm leading-tight font-bold'>{rest.name}</p>
-                  {rest.sponsored && (
-                    <span className='bg-muted text-muted-foreground flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold'>
-                      <Megaphone className='size-3' /> Ad
-                    </span>
-                  )}
-                </div>
-                <p className='text-muted-foreground text-xs'>
-                  ★ {rest.rating} · {rest.distance_km} km · {rest.cuisines.slice(0, 2).join(', ')}
-                </p>
-                <div className='mt-2 space-y-1'>
-                  {rest.items.slice(0, 2).map((it: any) => (
-                    <button
-                      key={it.id}
-                      type='button'
-                      onClick={() => setConfirm({ rest, item: it })}
-                      className='hover:bg-muted flex w-full items-center gap-1.5 rounded-lg border px-2 py-1.5 text-left text-xs'
-                    >
-                      <VegMark veg={it.is_veg} />
-                      <span className='flex-1 truncate'>{it.name}</span>
-                      <b className='tabular'>{rupees(it.price)}</b>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ))}
+          <div className='mt-3'>
+            <WeekDots orders={wk.orders} target={a.target} />
           </div>
+        </div>
+        <Art name='flame' size={116} eager className={cn('-mr-1', a.at_risk && 'opacity-50 grayscale')} />
+      </div>
+      <p className='mt-3 text-[14px] leading-snug'>
+        {a.at_risk ? (
+          <b>This week counts once last week is revived.</b>
+        ) : wk.met ? (
+          <>
+            <b className='text-success'>This week is done{a.coupon.earned_rs ? `: ${rupees(a.coupon.earned_rs)} earned` : ''}.</b> Week {a.coupon.next_week} pays {rupees(a.coupon.next_rs)}.
+          </>
+        ) : (
+          <>
+            <b>
+              {wk.needed} more order{wk.needed > 1 ? 's' : ''} by Sunday midnight
+            </b>
+            {a.coupon.next_rs > 0 ? ` for a ${rupees(a.coupon.next_rs)} coupon.` : ' to start your streak.'} Closes {relative(wk.closes_at, a.now)}.
+          </>
+        )}
+      </p>
 
-          <p className='mt-4 mb-2 text-sm font-bold'>Option 2 · Bring a friend</p>
-          <form onSubmit={refer} className='space-y-2'>
-            <p className='text-muted-foreground text-xs'>Counts once your friend verifies their college email and places a first order.</p>
-            <div className='grid grid-cols-2 gap-2'>
-              <Input required minLength={2} placeholder='Friend’s name' value={friend.name} onChange={e => setFriend({ ...friend, name: e.target.value })} aria-label="Friend's name" />
-              <Input required type='email' placeholder='college email' value={friend.email} onChange={e => setFriend({ ...friend, email: e.target.value })} aria-label="Friend's college email" />
-            </div>
-            <Button type='submit' variant='outline' className='w-full' disabled={busy}>
-              <UserPlus /> Invite (simulated: they join and order)
-            </Button>
-          </form>
-        </>
+      <ol className='mt-5 grid grid-cols-5 items-end gap-1.5' aria-label='Coupon for each streak week'>
+        {a.coupon_ladder.map((c: any) => {
+          const last = c.week === 6
+          const passed = a.streak >= c.week && !(last && !wk.met)
+          const next = last ? a.coupon.next_week >= 6 : a.coupon.next_week === c.week
+          return (
+            <li key={c.week} className='text-center' aria-current={next ? 'step' : undefined}>
+              <span className={cn('tabular block text-[15px] font-extrabold', next ? 'text-primary' : !passed && 'text-muted-foreground')}>{rupees(c.value_rs)}</span>
+              <span
+                className={cn('mt-1 flex items-end justify-center rounded-t-lg pb-1.5', next ? 'bg-primary text-white' : passed ? 'bg-success text-white' : 'bg-foreground/8')}
+                style={{ height: 18 + (c.value_rs / top) * 52 }}
+              >
+                {passed && !next && <Check className='size-4' strokeWidth={3.5} />}
+              </span>
+              <span className='text-muted-foreground mt-1 block text-[10.5px] font-bold'>{last ? 'Week 6 on' : `Week ${c.week}`}</span>
+            </li>
+          )
+        })}
+      </ol>
+
+      {(items.length > 0 || a.upcoming.length > 0) && (
+        <ul className='mt-4 space-y-1.5 border-t pt-3'>
+          {items.map((it, i) => (
+            <li key={i} className='flex items-start gap-2 text-[13px]'>
+              {it.counts ? <Check className='text-success mt-px size-4 shrink-0' strokeWidth={3} /> : <Minus className='text-muted-foreground mt-px size-4 shrink-0' />}
+              <span className='min-w-0 flex-1 font-semibold'>
+                {it.label}
+                {it.note && <span className='text-muted-foreground font-normal'> ({it.note})</span>}
+              </span>
+              {it.amount_rs != null && <span className='tabular text-muted-foreground text-xs'>{rupees(it.amount_rs)}</span>}
+            </li>
+          ))}
+          {a.upcoming.map((it: any, i: number) => (
+            <li key={`u${i}`} className='text-muted-foreground flex items-start gap-2 text-[13px]'>
+              <Clock className='mt-px size-4 shrink-0' />
+              <span className='min-w-0 flex-1'>
+                {it.label} <span className='text-[11.5px]'>(counts when delivered, {dayTime(it.at)})</span>
+              </span>
+            </li>
+          ))}
+        </ul>
       )}
-
-      <Dialog open={!!confirm} onOpenChange={o => !o && setConfirm(null)}>
-        <DialogContent className='max-w-sm'>
-          <DialogHeader>
-            <DialogTitle>Order to save your week?</DialogTitle>
-            <DialogDescription>
-              {confirm?.item.name} from {confirm?.rest.name}, {rupees(confirm?.item.price)} plus taxes. This uses 1 Backlog. Demo: the cart is built through the
-              Swiggy Food MCP, but nothing is actually ordered or charged.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant='outline' onClick={() => setConfirm(null)} disabled={busy}>
-              Cancel
-            </Button>
-            <Button variant='brand' onClick={order} disabled={busy}>
-              {busy && <Loader2 className='animate-spin' />} Place order
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </section>
   )
 }
 
+/* ------------------------------------------------------------------ Daily Run: thirty days, three prizes */
+
+const PRIZE: Record<number, string> = { 10: 'trophy', 20: 'bag', 30: 'gift' }
+
+function RunCard({ a }: { a: any }) {
+  const r = a.run
+  const total = r.bonuses.at(-1).days
+  return (
+    <section id='run' className='tile scroll-mt-3 p-4' data-tour='run'>
+      <div className='flex items-start justify-between gap-3'>
+        <div>
+          <p className='text-muted-foreground text-[13px] font-bold'>Daily Run</p>
+          <p className='tabular mt-1 text-[46px] leading-none font-extrabold tracking-[-0.04em]'>
+            {r.days} <span className='text-[19px] tracking-tight'>day{r.days === 1 ? '' : 's'}</span>
+          </p>
+        </div>
+        <span
+          className={cn(
+            'rounded-full px-3 py-1.5 text-[12px] font-extrabold',
+            r.ordered_today ? 'bg-success/15 text-success' : r.days > 0 ? 'bg-primary text-white' : 'bg-muted text-muted-foreground'
+          )}
+        >
+          {r.ordered_today ? 'Today is done' : r.days > 0 ? 'Order by midnight' : 'Not started'}
+        </span>
+      </div>
+
+      <ol className='mt-4 grid grid-cols-10 gap-1' role='img' aria-label={`Day ${r.lap_day} of ${total}`}>
+        {Array.from({ length: total }, (_, i) => i + 1).map(d => {
+          const done = d <= r.lap_day
+          const today = d === r.lap_day + 1 && !r.ordered_today
+          const prize = PRIZE[d]
+          return (
+            <li
+              key={d}
+              className={cn(
+                'tabular relative grid aspect-square place-items-center rounded-lg text-[11px] font-extrabold transition-colors',
+                done ? 'bg-primary text-white' : 'bg-foreground/6 text-muted-foreground',
+                today && 'ring-primary ring-2'
+              )}
+            >
+              {prize ? <Art name={prize} size={44} className={cn('absolute -top-2.5 drop-shadow-md', !done && !today && 'opacity-90')} /> : done ? <Check className='size-3.5' strokeWidth={4} /> : d}
+            </li>
+          )
+        })}
+      </ol>
+      <ul className='mt-4 grid grid-cols-3 gap-2 text-[12px] leading-tight'>
+        {r.bonuses.map((b: any) => (
+          <li key={b.days} className={cn(b.days === r.next_bonus.days && !b.reached ? 'text-foreground' : 'text-muted-foreground')}>
+            <b className={cn('block text-[13px]', b.reached && 'text-success')}>Day {b.days}</b> {b.label}
+          </li>
+        ))}
+      </ul>
+      <p className='text-muted-foreground mt-3 border-t pt-3 text-xs'>Miss a day and only the Run restarts. Proxy and Backlog don’t apply here.{r.best > r.days ? ` Your best is ${r.best} days.` : ''}</p>
+    </section>
+  )
+}
+
+/* ------------------------------------------------------------------ badges */
+
+function BadgeCard({ a }: { a: any }) {
+  return (
+    <section id='badges' className='tile scroll-mt-3 p-4' data-tour='badges'>
+      <div className='flex items-baseline justify-between'>
+        <p className='text-[17px] font-extrabold tracking-tight'>Badges</p>
+        <p className='text-muted-foreground text-[13px]'>
+          <b className='text-foreground tabular'>{a.streak_orders}</b> order{a.streak_orders === 1 ? '' : 's'} in this streak
+        </p>
+      </div>
+      <ul className='mt-3 grid grid-cols-3 gap-2 text-center'>
+        {a.badges.map((b: any) => (
+          <li key={b.key} className='flex flex-col items-center'>
+            <BadgeIcon badge={b.key} size='lg' dim={!b.held} className='scale-125' />
+            <p className='mt-3 text-[15px] font-extrabold'>{b.name}</p>
+            <p className={cn('text-[12px] font-bold', b.held ? 'text-success' : 'text-primary')}>{b.held ? 'Earned' : `${b.orders - a.streak_orders} to go`}</p>
+            <p className='text-muted-foreground mt-1.5 text-[11.5px] leading-snug'>
+              {b.bonus}
+              <b className='text-foreground block'>{b.tiffin_pct}% off Tiffin</b>
+            </p>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+/* ------------------------------------------------------------------ Proxy and Backlog */
+
+function Face({ name, tone = 'plain' }: { name: string; tone?: 'plain' | 'brand' }) {
+  return <span className={cn('grid size-12 shrink-0 place-items-center rounded-full text-lg font-extrabold', tone === 'brand' ? 'bg-primary text-white' : 'bg-[#1e1f24] text-white dark:bg-white dark:text-[#1e1f24]')}>{name[0]}</span>
+}
+
+function WayCard({ title, children, tour }: { title: string; children: ReactNode; tour?: string }) {
+  return (
+    <div className='tile p-4' data-tour={tour}>
+      <p className='text-[16px] font-extrabold tracking-tight'>{title}</p>
+      {children}
+    </div>
+  )
+}
+
 function ProxyCard({ a, onPickPartner }: { a: any; onPickPartner: () => void }) {
+  const me = useApi<any>('/me')
   const p = a.proxy
   const [ask, setAsk] = useState(false)
   const [busy, setBusy] = useState(false)
   const use = async () => {
     setBusy(true)
-    try {
-      await api('/attendance/proxy', { method: 'POST' })
-      toast.success(`Proxy used. ${p.partner.name} covered one order for you.`)
-      setAsk(false)
-      invalidate()
-    } catch (e) {
-      toast.error((e as Error).message)
-    } finally {
-      setBusy(false)
-    }
+    if (await act(() => api('/league/proxy', { method: 'POST' }), `${p.partner.name} covered one order for you`)) setAsk(false)
+    setBusy(false)
   }
   return (
-    <section className='bg-card rounded-3xl border p-4'>
-      <div className='flex items-start gap-3'>
-        <span className='bg-accent text-primary grid size-10 shrink-0 place-items-center rounded-full'>
-          <HandHeart className='size-5' />
-        </span>
-        <div className='min-w-0 flex-1'>
-          <p className='font-bold'>Proxy</p>
-          <p className='text-muted-foreground text-sm'>
-            Once a week, borrow 1 order from your streak partner. It comes off their week.
-          </p>
-        </div>
-      </div>
-      <div className='bg-muted/60 mt-3 flex items-center gap-3 rounded-2xl p-3'>
-        <Users className='text-muted-foreground size-4 shrink-0' />
+    <WayCard title='Proxy' tour='proxy-card'>
+      <p className='text-muted-foreground mt-0.5 text-[13.5px] leading-snug'>Once a week, borrow one order from your partner. It comes off their count.</p>
+      <div className='mt-3 flex items-center gap-3'>
         {p.partner ? (
-          <p className='flex-1 text-sm'>
-            Partner: <b>{p.partner.name}</b>
-            {!p.partner.verified && <span className='text-muted-foreground'> (not verified yet)</span>}
-            {p.partner_orders_this_week != null && (
-              <span className='text-muted-foreground'> · {p.partner_orders_this_week} order{p.partner_orders_this_week === 1 ? '' : 's'} this week</span>
-            )}
-          </p>
+          <>
+            <Face name={p.partner.name} />
+            <span className='min-w-0 flex-1 text-center'>
+              <span className='bg-foreground/12 relative block h-0.5 rounded-full'>
+                <span className={cn('absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full px-2.5 py-1 text-[11.5px] font-extrabold whitespace-nowrap', p.used_this_week ? 'bg-success text-white' : 'bg-accent text-primary')}>
+                  {p.used_this_week ? '1 order borrowed' : '1 order'}
+                </span>
+              </span>
+            </span>
+            <Face name={me.data?.name ?? 'Y'} tone='brand' />
+          </>
         ) : (
-          <p className='text-muted-foreground flex-1 text-sm'>No partner yet</p>
+          <p className='text-muted-foreground flex-1 text-sm'>No partner yet. Pick one verified friend.</p>
         )}
-        <Button size='sm' variant='ghost' onClick={onPickPartner}>
-          <ArrowLeftRight /> {p.partner ? 'Change' : 'Pick'}
-        </Button>
+      </div>
+      <div className='mt-3 flex items-center justify-between gap-3 text-[13px]'>
+        <p>
+          {p.partner && (
+            <>
+              <b>{p.partner.name}</b>
+              {!p.partner.verified && <span className='text-muted-foreground'> (not verified yet)</span>}
+              {p.partner_orders_this_week != null && (
+                <span className='text-muted-foreground'>
+                  {' '}
+                  has {p.partner_orders_this_week} order{p.partner_orders_this_week === 1 ? '' : 's'} this week
+                </span>
+              )}
+            </>
+          )}
+        </p>
+        <button type='button' onClick={onPickPartner} className='text-primary shrink-0 font-bold'>
+          {p.partner ? 'Change' : 'Pick a partner'}
+        </button>
       </div>
       {p.available ? (
-        <Button variant='brand' className='mt-3 h-11 w-full' onClick={() => setAsk(true)}>
-          Use Proxy this week
+        <Button variant='brand' data-tour='borrow' className='mt-3 h-12 w-full rounded-2xl text-[15px] font-bold' onClick={() => setAsk(true)}>
+          Borrow an order
         </Button>
       ) : (
-        <p className='text-muted-foreground mt-3 text-[13px]'>{p.used_this_week ? '✓ Used this week.' : p.reason}</p>
+        p.partner && <p className='text-muted-foreground bg-muted mt-3 rounded-xl px-3 py-2 text-[13px]'>{p.reason}</p>
       )}
       <Dialog open={ask} onOpenChange={setAsk}>
-        <DialogContent className='max-w-sm'>
+        <DialogContent className='max-w-sm' showCloseButton={false}>
           <DialogHeader>
-            <DialogTitle>Borrow an order from {p.partner?.name}?</DialogTitle>
+            <DialogTitle className='text-lg font-extrabold'>Borrow an order from {p.partner?.name}?</DialogTitle>
             <DialogDescription>
               {p.partner_would_drop_below_target
-                ? `Heads up: ${p.partner?.name} has ${p.partner_orders_this_week} this week. Borrowing one drops them below ${a.target}, so they'd need another order before Sunday midnight.`
+                ? `${p.partner?.name} has ${p.partner_orders_this_week} this week. Borrowing one leaves them short of ${a.target}, so they would need another order before Sunday midnight.`
                 : `${p.partner?.name} has ${p.partner_orders_this_week} orders this week and stays on target.`}{' '}
-              You get one Proxy a week.
+              It counts for your week and badge, but not for your Daily Run.
             </DialogDescription>
           </DialogHeader>
-          <DialogFooter>
-            <Button variant='outline' onClick={() => setAsk(false)} disabled={busy}>
+          <DialogFooter className='flex-row'>
+            <Button variant='outline' className='h-11 flex-1 rounded-xl' onClick={() => setAsk(false)} disabled={busy}>
               Not now
             </Button>
-            <Button variant='brand' onClick={use} disabled={busy}>
-              {busy && <Loader2 className='animate-spin' />} Use Proxy
+            <Button variant='brand' data-tour='borrow-yes' className='h-11 flex-1 rounded-xl' onClick={use} disabled={busy}>
+              {busy && <Loader2 className='animate-spin' />} Borrow it
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+    </WayCard>
+  )
+}
+
+function BacklogCard({ a }: { a: any }) {
+  const b = a.backlogs
+  return (
+    <WayCard title='Backlog'>
+      <p className='text-muted-foreground mt-0.5 text-[13.5px] leading-snug'>Twice per streak, revive a missed week: order from a restaurant you’ve never tried, or refer a friend who joins and orders.</p>
+      <div className='mt-2 flex items-center gap-1'>
+        {Array.from({ length: b.allowed }).map((_, i) => (
+          <Art key={i} name='flame' size={44} className={cn(i >= b.left && 'opacity-30 grayscale')} />
+        ))}
+        <span className='ml-2 text-[13px] leading-snug'>
+          <b>
+            {b.left} of {b.allowed} left
+          </b>
+          <span className='text-muted-foreground block'>{a.at_risk ? 'Use one above' : 'No missed week to revive'}</span>
+        </span>
+      </div>
+    </WayCard>
+  )
+}
+
+function SaveSection({ a }: { a: any }) {
+  const r = a.at_risk
+  const list = useApi<any[]>('/league/backlog/restaurants')
+  const cart = useCart()
+  const router = useRouter()
+  const [busy, setBusy] = useState(false)
+  const [friend, setFriend] = useState({ name: '', email: '' })
+  const guard = async (fn: () => Promise<unknown>, done: string) => {
+    setBusy(true)
+    const ok = await act(fn, done)
+    setBusy(false)
+    return ok
+  }
+  const order = (rest: any, it: any) => {
+    cart.fill([{ qty: 1, dish: { id: it.id, name: it.name, price: it.price, isVeg: it.is_veg, restaurantId: rest.id, restaurantName: rest.name } }])
+    router.push('/app/cart')
+  }
+
+  return (
+    <section id='save' className='scroll-mt-3 space-y-5'>
+      <div className='rounded-[1.5rem] bg-[#1e1f24] p-5 text-white' data-tour='risk'>
+        <p className='text-[26px] leading-[1.08] font-extrabold tracking-tight'>One order brings your <span className='whitespace-nowrap'>{r.streak}-week</span> streak back</p>
+        <p className='mt-2 text-[14px] leading-snug text-white/80'>
+          You missed the week of {weekLabel(r.week_start)}. Use a Backlog by {deadline(r.deadline)}, or your streak{r.badge ? ` and ${r.badge} badge restart` : ' restarts'}.
+        </p>
+        <p className='mt-3 flex items-center gap-1 text-[13px] font-bold'>
+          {Array.from({ length: a.backlogs.allowed }).map((_, i) => (
+            <Art key={i} name='flame' size={30} className={cn(i >= a.backlogs.left && 'opacity-40 grayscale')} />
+          ))}
+          <span className='ml-1'>
+            {a.backlogs.left} Backlog{a.backlogs.left === 1 ? '' : 's'} left
+          </span>
+        </p>
+      </div>
+
+      <div>
+        <SectionTitle>Order from somewhere new</SectionTitle>
+        {list.error && <ErrorBlock message={list.error.message} onRetry={list.reload} />}
+        {list.loading && !list.data && <LoadingBlock rows={2} />}
+        <div className='no-scrollbar snap-row -mx-4 flex gap-3 overflow-x-auto px-4 pb-2'>
+          {list.data?.map((rest, i) => {
+            const it = rest.items[0]
+            if (!it) return null
+            return (
+              <article key={rest.id} className='tile flex w-[214px] shrink-0 snap-start flex-col p-2.5'>
+                <div className='relative'>
+                  <DishTile name={dishArt(it.id, it.name) || restaurantArt(rest.id)} size={194} className='!h-[136px] rounded-2xl' />
+                  {rest.sponsored && <span className='absolute top-2 left-2 rounded-md bg-black/65 px-1.5 py-0.5 text-[10px] font-bold text-white'>Ad</span>}
+                </div>
+                <p className='mt-2.5 flex items-center justify-between gap-2 px-1'>
+                  <span className='truncate text-[15px] font-extrabold'>{rest.name}</span>
+                  <Stars value={rest.rating} small />
+                </p>
+                <p className='text-muted-foreground flex items-center gap-1.5 px-1 text-[12.5px]'>
+                  <VegMark veg={it.is_veg} /> <span className='truncate'>{it.name}</span>
+                </p>
+                <p className='text-muted-foreground px-1 text-[12.5px]'>{rest.distance_km} km away</p>
+                <Button variant='brand' data-tour={i === 0 ? 'revive' : undefined} className='mt-2.5 h-10 w-full rounded-xl font-bold' onClick={() => order(rest, it)}>
+                  Order, {rupees(it.price)} <ArrowRight />
+                </Button>
+              </article>
+            )
+          })}
+        </div>
+      </div>
+
+      <div className='tile p-4'>
+        <p className='text-[16px] font-extrabold tracking-tight'>Or bring a friend</p>
+        {r.referral ? (
+          <div className='mt-2 text-[13.5px]'>
+            <p>
+              <b>{r.referral.friend_name}</b> is invited. Your week is revived when they join Student Rewards and order this week.
+            </p>
+            <Button
+              variant='outline'
+              className='mt-3 h-11 w-full rounded-xl border-dashed'
+              disabled={busy}
+              onClick={() => guard(() => api(`/demo/referral/${r.referral.id}/order`, { method: 'POST' }), `${r.referral.friend_name} joined and ordered. Your week is revived.`)}
+            >
+              Demo: {r.referral.friend_name} joins and orders
+            </Button>
+          </div>
+        ) : (
+          <form
+            className='mt-1 space-y-2'
+            onSubmit={async e => {
+              e.preventDefault()
+              if (await guard(() => api('/league/backlog/referral', { method: 'POST', json: friend }), `Invite ready for ${friend.name}`)) setFriend({ name: '', email: '' })
+            }}
+          >
+            <p className='text-muted-foreground text-[13.5px] leading-snug'>Your week is revived when a friend joins Student Rewards and orders this week.</p>
+            <div className='grid grid-cols-2 gap-2'>
+              <Input required minLength={2} placeholder='Name' className='h-11' value={friend.name} onChange={e => setFriend({ ...friend, name: e.target.value })} aria-label="Friend's name" />
+              <Input required type='email' placeholder='College email' className='h-11' value={friend.email} onChange={e => setFriend({ ...friend, email: e.target.value })} aria-label="Friend's college email" />
+            </div>
+            <Button type='submit' variant='outline' className='h-11 w-full rounded-xl' disabled={busy}>
+              <UserPlus /> Invite
+            </Button>
+          </form>
+        )}
+      </div>
     </section>
   )
 }
 
 function PartnerSheet({ current, onClose }: { current: any; onClose: () => void }) {
-  const list = useApi<any[]>('/attendance/partner-candidates')
+  const list = useApi<any[]>('/league/partner-candidates')
   const [busy, setBusy] = useState(false)
   const [invite, setInvite] = useState({ name: '', email: '' })
   const choose = async (body: any) => {
     setBusy(true)
-    try {
-      await api('/attendance/partner', { method: 'POST', json: body })
-      toast.success('Partner locked for 4 weeks')
-      invalidate()
-      onClose()
-    } catch (e) {
-      toast.error((e as Error).message)
-    } finally {
-      setBusy(false)
-    }
+    if (await act(() => api('/league/partner', { method: 'POST', json: body }), 'Partner set. You can change it after 4 weeks.')) onClose()
+    setBusy(false)
   }
   return (
     <Sheet open onOpenChange={o => !o && onClose()}>
-      <SheetContent side='bottom' className='mx-auto max-h-[85dvh] max-w-[440px] overflow-y-auto rounded-t-3xl'>
+      <SheetContent side='bottom'>
         <SheetHeader>
-          <SheetTitle>Pick a streak partner</SheetTitle>
-          <SheetDescription>You can borrow from each other once a week. Partners are locked for 4 weeks.</SheetDescription>
+          <SheetTitle className='text-lg font-extrabold'>Pick your partner</SheetTitle>
+          <SheetDescription>One verified friend. You can each borrow one order a week from the other.</SheetDescription>
         </SheetHeader>
         <div className='space-y-4 px-4 pb-6'>
-          {list.loading && <LoadingBlock rows={2} />}
-          <div className='space-y-2'>
+          {list.loading && !list.data && <LoadingBlock rows={2} />}
+          <div className='divide-y'>
             {list.data?.map(s => (
               <button
                 key={s.id}
                 type='button'
                 disabled={busy || current?.id === s.id}
                 onClick={() => choose({ partner_id: s.id })}
-                className='hover:bg-muted flex w-full items-center gap-3 rounded-2xl border p-3 text-left disabled:opacity-60'
+                className='flex w-full items-center gap-3 py-2.5 text-left disabled:opacity-60'
               >
-                <span className='bg-accent text-primary grid size-9 place-items-center rounded-full font-bold'>{s.name[0]}</span>
-                <span className='flex-1 font-semibold'>{s.name}</span>
-                {current?.id === s.id ? <span className='text-muted-foreground text-xs'>Current</span> : <span className='text-primary text-sm font-bold'>Pick</span>}
+                <span className='bg-accent text-primary grid size-10 place-items-center rounded-full font-extrabold'>{s.name[0]}</span>
+                <span className='flex-1 font-bold'>{s.name}</span>
+                <span className={cn('text-sm', current?.id === s.id ? 'text-muted-foreground' : 'text-primary font-bold')}>{current?.id === s.id ? 'Current' : 'Pick'}</span>
               </button>
             ))}
-            {list.data?.length === 0 && <p className='text-muted-foreground text-sm'>No verified students free right now.</p>}
+            {list.data?.length === 0 && <p className='text-muted-foreground text-sm'>No verified students are free right now.</p>}
           </div>
           <form
             onSubmit={e => {
@@ -390,105 +533,14 @@ function PartnerSheet({ current, onClose }: { current: any; onClose: () => void 
           >
             <p className='text-sm font-bold'>Or invite a friend</p>
             <p className='text-muted-foreground text-xs'>Proxy works once they verify with Student Rewards.</p>
-            <Input required placeholder='Name' value={invite.name} onChange={e => setInvite({ ...invite, name: e.target.value })} aria-label='Name' />
-            <Input required type='email' placeholder='College email' value={invite.email} onChange={e => setInvite({ ...invite, email: e.target.value })} aria-label='College email' />
-            <Button type='submit' variant='outline' className='w-full' disabled={busy}>
+            <Input required placeholder='Name' className='h-11' value={invite.name} onChange={e => setInvite({ ...invite, name: e.target.value })} aria-label='Name' />
+            <Input required type='email' placeholder='College email' className='h-11' value={invite.email} onChange={e => setInvite({ ...invite, email: e.target.value })} aria-label='College email' />
+            <Button type='submit' variant='outline' className='h-11 w-full rounded-xl' disabled={busy}>
               <UserPlus /> Invite as partner
             </Button>
           </form>
         </div>
       </SheetContent>
     </Sheet>
-  )
-}
-
-function BadgeLadder({ a }: { a: any }) {
-  return (
-    <section>
-      <SectionTitle>Badges</SectionTitle>
-      <div className='grid grid-cols-3 gap-2'>
-        {a.badges.map((b: any) => {
-          const held = b.held
-          const current = a.badge?.key === b.key
-          return (
-            <div key={b.key} className={cn('bg-card flex flex-col items-center rounded-2xl border p-3 text-center', current && 'border-primary ring-primary/20 ring-2')}>
-              <BadgeIcon badge={b.key} dim={!held} />
-              <p className='mt-2 text-sm font-bold'>{b.name}</p>
-              <p className='text-muted-foreground text-[11px]'>{b.weeks} weeks</p>
-              <p className='mt-1.5 text-[11px] leading-snug font-semibold'>+{b.perk_pct}% off Mess Shield</p>
-              <p className='text-muted-foreground text-[11px] leading-snug'>{b.bonus}</p>
-              {b.extra_backlog && <p className='text-muted-foreground text-[11px] leading-snug'>First pick · 3 Backlogs</p>}
-            </div>
-          )
-        })}
-      </div>
-      {a.next_badge && (
-        <div className='mt-3'>
-          <div className='bg-muted h-2 overflow-hidden rounded-full'>
-            <div className='bg-primary h-full rounded-full transition-all' style={{ width: `${Math.min(100, (a.streak / a.next_badge.weeks) * 100)}%` }} />
-          </div>
-          <p className='text-muted-foreground mt-1.5 text-xs'>
-            {a.streak} of {a.next_badge.weeks} weeks to {a.next_badge.name}
-          </p>
-        </div>
-      )}
-    </section>
-  )
-}
-
-function Rewards({ rewards }: { rewards: any[] }) {
-  if (!rewards.length) return null
-  return (
-    <section>
-      <SectionTitle>Your rewards</SectionTitle>
-      <div className='space-y-2'>
-        {rewards.map((r: any) => (
-          <div key={r.badge} className='bg-card flex items-center gap-3 rounded-2xl border p-3'>
-            <Gift className='text-primary size-5 shrink-0' />
-            <div className='min-w-0 flex-1'>
-              <p className='text-sm font-semibold'>{r.label}</p>
-              <p className='text-muted-foreground text-[11px]'>
-                {r.channel === 'instamart' ? 'Instamart' : 'Dineout'} · earned {shortDate(r.granted_at)}
-              </p>
-            </div>
-            <button
-              type='button'
-              onClick={() => navigator.clipboard?.writeText(r.code).then(() => toast.success('Code copied'))}
-              className='bg-muted rounded-lg px-2 py-1 font-mono text-xs font-semibold'
-              aria-label={`Copy code ${r.code}`}
-            >
-              {r.code}
-            </button>
-          </div>
-        ))}
-      </div>
-    </section>
-  )
-}
-
-function HowItWorks({ a }: { a: any }) {
-  return (
-    <section className='pb-2'>
-      <details className='bg-card group rounded-2xl border px-4 py-3'>
-        <summary className='cursor-pointer list-none text-sm font-semibold marker:hidden'>
-          How Attendance works <span className='text-muted-foreground float-right transition-transform group-open:rotate-180'>⌄</span>
-        </summary>
-        <div className='text-muted-foreground mt-3 space-y-2 text-sm'>
-          <p>Weeks run Monday to Sunday. Get {a.target} orders a week: any Swiggy order of {rupees(149)} or more, or a Mess Shield meal.</p>
-          <p>
-            <b className='text-foreground'>Proxy:</b> once a week, borrow 1 order from your locked partner. It&apos;s taken off their week.
-          </p>
-          <p>
-            <b className='text-foreground'>Backlog:</b> missed a week? Within 7 days, order from a restaurant you&apos;ve never tried, or bring a friend who joins
-            and orders. 2 per streak (3 at Gold).
-          </p>
-          <p>
-            <b className='text-foreground'>Missed and not saved:</b> you drop one level. Gold goes back to 8 weeks, Silver to 4.
-          </p>
-          <p>Lunch can be changed until 9 pm the night before, dinner until 2 pm the same day. Times are campus time.</p>
-        </div>
-      </details>
-      <p className='text-muted-foreground mt-2 text-[11px]'>Campus time now {time12(a.now)}.</p>
-    </section>
   )
 }

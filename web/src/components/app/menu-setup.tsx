@@ -106,9 +106,9 @@ export function MenuSetup({ which, canCopy }: { which: string; canCopy: boolean 
       <div className='bg-accent text-primary mx-auto grid size-14 place-items-center rounded-2xl'>
         <Camera className='size-7' />
       </div>
-      <h2 className='mt-3 text-lg font-extrabold'>Add {which === 'next' ? 'next' : 'this'} week&apos;s mess menu</h2>
+      <h2 className='mt-3 text-lg font-extrabold'>Add {which === 'next' ? 'next' : 'this'} week’s mess menu</h2>
       <p className='text-muted-foreground mx-auto mt-1 max-w-xs text-sm'>
-        Snap the menu on the mess notice board. We read it and find the meals you&apos;re likely to skip. One photo covers your whole hostel.
+        Snap the menu on the mess notice board. One student adds it and the whole hostel shares it.
       </p>
       <input
         ref={fileRef}
@@ -122,7 +122,7 @@ export function MenuSetup({ which, canCopy }: { which: string; canCopy: boolean 
       <div className='mt-5 grid gap-2'>
         <Button variant='brand' className='h-11' disabled={reading || !aiReady} onClick={() => fileRef.current?.click()}>
           {reading ? <Loader2 className='animate-spin' /> : <ImageUp />}
-          {reading ? 'Reading the menu…' : 'Upload a photo'}
+          {reading ? 'Reading the menu…' : 'Add a photo'}
         </Button>
         {canCopy && (
           <Button variant='outline' className='h-11' disabled={busy || reading} onClick={copy}>
@@ -136,7 +136,7 @@ export function MenuSetup({ which, canCopy }: { which: string; canCopy: boolean 
       {meta.data && !aiReady && (
         <p className='text-muted-foreground mt-3 flex items-start gap-1.5 text-left text-xs'>
           <Sparkles className='mt-0.5 size-3.5 shrink-0' />
-          Photo reading uses Claude and isn&apos;t set up on this server yet. You can still copy last week or type the menu.
+          Photo reading uses Claude and isn’t set up on this server yet. You can still copy last week or type the menu.
         </p>
       )}
     </div>

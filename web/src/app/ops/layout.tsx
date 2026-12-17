@@ -5,13 +5,15 @@ import type { ReactNode } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 
-import { Bike, Brain, CalendarRange, FlaskConical, LayoutDashboard, PlugZap, Smartphone, Store, Wallet } from 'lucide-react'
+import { Bike, Brain, CalendarRange, ClipboardList, FlaskConical, LayoutDashboard, PlugZap, Smartphone, Store, Wallet } from 'lucide-react'
 
 import { Brand } from '@/components/app/brand'
+import { Toaster } from '@/components/ui/sonner'
 import { cn } from '@/lib/utils'
 
 const NAV = [
   { href: '/ops', label: 'Overview', icon: LayoutDashboard },
+  { href: '/ops/night-before', label: 'Night-before count', icon: ClipboardList },
   { href: '/ops/forecast', label: 'Demand forecast', icon: CalendarRange },
   { href: '/ops/drops', label: 'Gate drops', icon: Bike },
   { href: '/ops/partners', label: 'Partners', icon: Store },
@@ -25,11 +27,11 @@ export default function OpsLayout({ children }: { children: ReactNode }) {
   const path = usePathname()
   return (
     <div className='flex min-h-dvh'>
-      <aside className='bg-card sticky top-0 hidden h-dvh w-60 shrink-0 flex-col border-r p-4 md:flex'>
+      <aside className='bg-card sticky top-0 hidden h-dvh w-64 shrink-0 flex-col border-r p-4 md:flex'>
         <Link href='/' className='mb-1 px-2'>
           <Brand />
         </Link>
-        <p className='text-muted-foreground mb-6 px-2 text-[11px] font-semibold'>Ops console · Swiggy team</p>
+        <p className='text-muted-foreground mb-6 px-2 text-[11px] font-semibold'>Ops console for the Swiggy team</p>
         <nav aria-label='Ops' className='space-y-0.5'>
           {NAV.map(n => {
             const active = n.href === '/ops' ? path === '/ops' : path.startsWith(n.href)
@@ -68,6 +70,7 @@ export default function OpsLayout({ children }: { children: ReactNode }) {
           ))}
         </nav>
         <main className='mx-auto max-w-6xl p-5 md:p-8'>{children}</main>
+        <Toaster position='top-center' richColors closeButton />
       </div>
     </div>
   )

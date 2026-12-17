@@ -10,7 +10,7 @@ const NICE: Record<string, string> = {
   rating_confidence: 'How many ratings we have',
   dislike_hit: 'Has a dish the student dislikes',
   dislike_share: 'Share of disliked dishes',
-  dislike_x_low_rating: 'Disliked × low-rated',
+  dislike_x_low_rating: 'Disliked and low-rated',
   is_dinner: 'Dinner (vs lunch)',
   is_weekend: 'Weekend',
   skip_history: 'Student’s past skip rate'
@@ -28,7 +28,7 @@ export default function ModelPage() {
 
   return (
     <>
-      <PageHead title='Menu model card' sub='Predicts whether a student skips a mess meal, from the menu, hostel dish ratings and the student’s dislikes. Mess Shield flags meals at or above the threshold.' />
+      <PageHead title='Menu model card' sub='Predicts whether a student would skip a mess meal, from the menu, hostel dish ratings and the student’s dislikes. Meal Leave suggests meals at or above the threshold.' />
       <SimNote>{d.data}</SimNote>
       <div className='mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4'>
         <Stat label='ROC AUC (held-out students)' value={lr.roc_auc.toFixed(3)} hint={`baseline rule ${d.metrics.baseline_rating_rule.roc_auc.toFixed(3)}`} />
@@ -37,35 +37,37 @@ export default function ModelPage() {
         <Stat label='Brier score' value={lr.brier.toFixed(3)} hint={`base skip rate ${Math.round(d.base_rate * 100)}%`} />
       </div>
 
-      <div className='mt-5 grid gap-5 lg:grid-cols-2'>
+      <div className='mt-5 grid grid-cols-1 gap-5 lg:grid-cols-2'>
         <Card title='Models compared' sub={d.split}>
+          <div className='overflow-x-auto'>
           <table className='w-full text-sm'>
             <thead>
               <tr className='text-muted-foreground border-b text-xs'>
                 <th className='py-2 text-left'>Model</th>
-                <th className='py-2 text-right'>ROC AUC</th>
-                <th className='py-2 text-right'>PR AUC</th>
-                <th className='py-2 text-right'>Brier</th>
-                <th className='py-2 text-right'>Flag rate</th>
+                <th className='py-2 pl-2 text-right'>ROC AUC</th>
+                <th className='py-2 pl-2 text-right'>PR AUC</th>
+                <th className='py-2 pl-2 text-right'>Brier</th>
+                <th className='py-2 pl-2 text-right'>Flag rate</th>
               </tr>
             </thead>
             <tbody>
               {Object.entries(d.metrics).map(([k, v]: [string, any]) => (
                 <tr key={k} className='border-b last:border-0'>
                   <td className='py-2 font-semibold'>{MODELS[k] ?? k}</td>
-                  <td className='tabular py-2 text-right'>{v.roc_auc.toFixed(3)}</td>
-                  <td className='tabular py-2 text-right'>{v.pr_auc.toFixed(3)}</td>
-                  <td className='tabular py-2 text-right'>{v.brier.toFixed(3)}</td>
-                  <td className='tabular py-2 text-right'>{Math.round(v.flag_rate * 100)}%</td>
+                  <td className='tabular py-2 pl-2 text-right'>{v.roc_auc.toFixed(3)}</td>
+                  <td className='tabular py-2 pl-2 text-right'>{v.pr_auc.toFixed(3)}</td>
+                  <td className='tabular py-2 pl-2 text-right'>{v.brier.toFixed(3)}</td>
+                  <td className='tabular py-2 pl-2 text-right'>{Math.round(v.flag_rate * 100)}%</td>
                 </tr>
               ))}
             </tbody>
           </table>
+          </div>
           <p className='mt-3 text-sm'>
             <b>Decision:</b> {d.decision}
           </p>
           <p className='text-muted-foreground mt-1 text-xs'>
-            {d.rows.toLocaleString('en-IN')} meal rows · {d.students_train} train / {d.students_test} test students · trained {d.trained_at.slice(0, 10)}
+            {d.rows.toLocaleString('en-IN')} meal rows, {d.students_train} train and {d.students_test} test students, trained {d.trained_at.slice(0, 10)}
           </p>
         </Card>
 
@@ -76,7 +78,7 @@ export default function ModelPage() {
         <Card title='What drives a flag' sub='Standardised coefficients. Orange raises the chance of skipping, blue lowers it.'>
           <ul className='space-y-2'>
             {coefs.map(([k, v]) => (
-              <li key={k} className='grid grid-cols-[180px_1fr_52px] items-center gap-3 text-sm'>
+              <li key={k} className='grid grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_44px] sm:grid-cols-[180px_1fr_52px] items-center gap-3 text-sm'>
                 <span className='truncate'>{NICE[k] ?? k}</span>
                 <span className='relative h-3'>
                   <span className='bg-border absolute inset-y-0 left-1/2 w-px' />
@@ -102,7 +104,7 @@ export default function ModelPage() {
             ))}
           </ul>
           <p className='text-muted-foreground mt-3 text-xs'>
-            Each flag shows its reasons to the student (from the same coefficients), and dish ratings are shrunk toward the hostel mean so a dish with two ratings can&apos;t trigger a flag
+            Each flag shows its reasons to the student (from the same coefficients), and dish ratings are shrunk toward the hostel mean so a dish with two ratings can’t trigger a flag
             alone.
           </p>
         </Card>
@@ -118,8 +120,8 @@ function Calibration({ bins }: { bins: any[] }) {
   const y = (v: number) => S - pad - v * (S - pad) + 6
   const maxN = Math.max(...bins.map(b => b.n))
   return (
-    <div className='flex items-start gap-5'>
-      <svg viewBox={`0 0 ${S + 10} ${S + 10}`} className='w-64 shrink-0' role='img' aria-label='Calibration plot'>
+    <div className='flex flex-wrap items-start gap-5'>
+      <svg viewBox={`0 0 ${S + 10} ${S + 10}`} className='w-64 max-w-full shrink-0' role='img' aria-label='Calibration plot'>
         <line x1={x(0)} y1={y(0)} x2={x(1)} y2={y(1)} stroke='var(--muted-foreground)' strokeDasharray='4 4' />
         <line x1={x(0)} y1={y(0)} x2={x(1)} y2={y(0)} stroke='var(--border)' />
         <line x1={x(0)} y1={y(0)} x2={x(0)} y2={y(1)} stroke='var(--border)' />

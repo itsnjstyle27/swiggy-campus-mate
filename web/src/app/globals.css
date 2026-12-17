@@ -5,6 +5,18 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* The student app is shown in a phone frame once there is room for one, and gains the second side panel on a laptop. */
+@custom-variant frame {
+  @media (min-width: 700px) and (min-height: 480px) {
+    @slot;
+  }
+}
+@custom-variant rails {
+  @media (min-width: 1080px) and (min-height: 480px) {
+    @slot;
+  }
+}
+
 @theme inline {
   /* Colors */
   --color-brand: var(--brand);
@@ -79,6 +91,7 @@
 
   /* Breakpoints */
   --breakpoint-xs: 30rem;
+  --breakpoint-3xl: 106rem;
 
   @keyframes appear {
     0% {
@@ -319,7 +332,58 @@ input[type='number']::-webkit-outer-spin-button {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
 
-/* Campus promo banners: two soft rings behind the art, like Swiggy's offer cards. */
+/* ------------------------------------------------------------------ the student app */
+
+/* The phone's screen. The transform makes it the frame for everything "fixed" inside it: sheets, dialogs, toasts. */
+.phone-screen {
+  --ph: 100dvh;
+  transform: translateZ(0);
+}
+.stage { background: #f3efec; }
+
+/* The phone is always laid out at its real size, 412 x 852, and then scaled to the window, so it keeps the shape of a phone
+   on a small laptop and fills a large monitor. --s is the phone's scale and --r the side panels'. */
+.stage { --s: 0.74; --r: 1; --phone-h: min(852px, (100dvh - 32px) / var(--s)); }
+@media (min-height: 640px) { .stage { --s: 0.76; } }
+@media (min-height: 680px) { .stage { --s: 0.78; } }
+@media (min-height: 720px) { .stage { --s: 0.82; } }
+@media (min-height: 760px) { .stage { --s: 0.86; } }
+@media (min-height: 800px) { .stage { --s: 0.9; } }
+@media (min-height: 850px) { .stage { --s: 0.96; } }
+@media (min-height: 900px) and (min-width: 1080px) { .stage { --s: 1.02; } }
+@media (min-height: 950px) and (min-width: 1400px) { .stage { --s: 1.07; --r: 1.12; } }
+@media (min-height: 1000px) and (min-width: 1400px) { .stage { --s: 1.13; --r: 1.16; } }
+@media (min-height: 1070px) and (min-width: 1600px) { .stage { --s: 1.21; --r: 1.25; } }
+@media (min-height: 1200px) and (min-width: 1800px) { .stage { --s: 1.36; --r: 1.38; } }
+@media (min-width: 700px) and (min-height: 480px) {
+  .stage { display: grid; min-height: 100dvh; align-content: center; justify-content: center; gap: 24px; padding-inline: 20px; grid-template-columns: minmax(0, 330px) auto; }
+  .stage > aside { zoom: var(--r); height: calc((100dvh - 32px) / var(--r)); max-height: calc(852px * var(--s) / var(--r)); }
+  .phone-box { width: calc(412px * var(--s)); height: calc(var(--phone-h) * var(--s)); }
+  .phone-body { width: 412px; height: var(--phone-h); transform: scale(var(--s)); transform-origin: 0 0; }
+  .phone-screen { --ph: calc(var(--phone-h) - 20px); }
+}
+@media (min-width: 1080px) and (min-height: 480px) {
+  .stage { gap: clamp(24px, 4.5vw, 88px); grid-template-columns: minmax(0, calc(350px * var(--r))) auto minmax(0, calc(290px * var(--r))); }
+}
+.dark .stage { background: #08090c; }
+
+/* Cards sit on the grey page by a soft shadow instead of an outline. */
+@layer components {
+  .tile {
+    background: var(--card);
+    border-radius: 1.25rem;
+    box-shadow: 0 1px 2px #02060c0a, 0 8px 24px -12px #02060c1f;
+  }
+  .dark .tile { box-shadow: inset 0 0 0 1px var(--border); }
+}
+
+/* The warm plate every dish picture sits on. */
+.dish-tile { background: radial-gradient(circle at 50% 35%, #fff8f1, #f7e9db); }
+.dark .dish-tile { background: radial-gradient(circle at 50% 35%, #3a2e26, #241d19); }
+.dish-tile-im { background: radial-gradient(circle at 50% 35%, #fbf9ff, #ece4fb); }
+.dark .dish-tile-im { background: radial-gradient(circle at 50% 35%, #332c45, #1f1b2b); }
+
+/* Two soft rings behind pictures on a coloured card, like an offer banner. */
 .promo-rings::before,
 .promo-rings::after {
   content: '';
@@ -331,5 +395,22 @@ input[type='number']::-webkit-outer-spin-button {
 .promo-rings::before { width: 190px; height: 190px; right: -60px; bottom: -70px; }
 .promo-rings::after { width: 110px; height: 110px; right: -10px; bottom: -20px; border-width: 14px; }
 
-/* Food categories: a horizontal row that snaps. */
-.snap-row { scroll-snap-type: x mandatory; }
+.snap-row { scroll-snap-type: x proximity; scroll-padding-left: 1rem; }
+
+/* A ticket: two bites out of the edge where the stub tears off. */
+.ticket {
+  --bite: 8px;
+  -webkit-mask: radial-gradient(circle var(--bite) at var(--stub) 0, #0000 98%, #000) top / 100% 51% no-repeat, radial-gradient(circle var(--bite) at var(--stub) 100%, #0000 98%, #000) bottom / 100% 51% no-repeat;
+  mask: radial-gradient(circle var(--bite) at var(--stub) 0, #0000 98%, #000) top / 100% 51% no-repeat, radial-gradient(circle var(--bite) at var(--stub) 100%, #0000 98%, #000) bottom / 100% 51% no-repeat;
+}
+
+@keyframes pop-in { 0% { opacity: 0; transform: scale(0.6); } 70% { transform: scale(1.06); } 100% { opacity: 1; transform: scale(1); } }
+@keyframes rise-in { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@keyframes confetti { 0% { opacity: 1; transform: translate3d(0, 0, 0) rotate(0); } 100% { opacity: 0; transform: translate3d(var(--dx), 560px, 0) rotate(var(--spin)); } }
+@keyframes tap-ring { 0% { opacity: 0.9; transform: scale(0.5); } 100% { opacity: 0; transform: scale(2.1); } }
+@keyframes feed-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+@keyframes glide { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+.pop-in { animation: pop-in 0.45s cubic-bezier(0.2, 0.8, 0.3, 1) both; }
+.rise-in { animation: rise-in 0.4s ease-out both; }
+.feed-in { animation: feed-in 0.3s ease-out both; }
+.glide { animation: glide 3.2s ease-in-out infinite; }

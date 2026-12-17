@@ -51,7 +51,7 @@ export default function McpPage() {
         title='Swiggy MCP'
         sub='Every suggestion, menu lookup and cart goes through Swiggy’s Food MCP tools. In simulated mode a local server mirrors the same tool names and shapes.'
       />
-      <div className='grid gap-5 lg:grid-cols-[340px_1fr]'>
+      <div className='grid grid-cols-1 gap-5 lg:grid-cols-[340px_1fr]'>
         <Card title='Connection'>
           {!s ? (
             <LoadingBlock rows={1} />
@@ -134,7 +134,7 @@ export default function McpPage() {
           ) : !tools.data ? (
             <LoadingBlock rows={2} />
           ) : (
-            <ul className='grid gap-2 sm:grid-cols-2'>
+            <ul className='grid grid-cols-1 gap-2 sm:grid-cols-2'>
               {(tools.data.tools ?? tools.data).map((t: any) => (
                 <li key={t.name} className='rounded-xl border p-3'>
                   <p className='font-mono text-xs font-semibold'>{t.name}</p>
@@ -152,7 +152,7 @@ export default function McpPage() {
         ) : !log.data ? (
           <LoadingBlock rows={2} />
         ) : log.data.length === 0 ? (
-          <p className='text-muted-foreground text-sm'>No calls yet. Open Mess Shield suggestions or search food in the student app.</p>
+          <p className='text-muted-foreground text-sm'>No calls yet. Pick Meal Leave replacements or search food in the student app.</p>
         ) : (
           <div className='overflow-x-auto'>
             <table className='w-full min-w-[640px] text-xs'>

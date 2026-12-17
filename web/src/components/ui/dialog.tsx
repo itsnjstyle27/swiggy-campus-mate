@@ -6,11 +6,21 @@ import { Dialog as DialogPrimitive } from '@base-ui/react/dialog'
 
 import { XIcon } from 'lucide-react'
 
+import { onlyInsidePhone, usePhone } from '@/components/app/phone'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 
-function Dialog({ ...props }: DialogPrimitive.Root.Props) {
-  return <DialogPrimitive.Root data-slot='dialog' {...props} />
+// Inside the student app a dialog belongs to the phone: it opens in the phone's screen, and the demo controls around it stay usable.
+function Dialog({ onOpenChange, ...props }: DialogPrimitive.Root.Props) {
+  const { screen } = usePhone()
+  return (
+    <DialogPrimitive.Root
+      data-slot='dialog'
+      modal={screen ? 'trap-focus' : true}
+      onOpenChange={(open, d) => onlyInsidePhone(screen, open, d) && onOpenChange?.(open, d)}
+      {...props}
+    />
+  )
 }
 
 function DialogTrigger({ ...props }: DialogPrimitive.Trigger.Props) {
@@ -18,7 +28,8 @@ function DialogTrigger({ ...props }: DialogPrimitive.Trigger.Props) {
 }
 
 function DialogPortal({ ...props }: DialogPrimitive.Portal.Props) {
-  return <DialogPrimitive.Portal data-slot='dialog-portal' {...props} />
+  const { screen } = usePhone()
+  return <DialogPrimitive.Portal data-slot='dialog-portal' container={screen ?? undefined} {...props} />
 }
 
 function DialogClose({ ...props }: DialogPrimitive.Close.Props) {
@@ -30,7 +41,7 @@ function DialogOverlay({ className, ...props }: DialogPrimitive.Backdrop.Props) 
     <DialogPrimitive.Backdrop
       data-slot='dialog-overlay'
       className={cn(
-        'data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 fixed inset-0 isolate z-50 bg-black/10 duration-100 supports-backdrop-filter:backdrop-blur-xs',
+        'data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 fixed inset-0 isolate z-50 bg-black/45 duration-150',
         className
       )}
       {...props}
@@ -52,7 +63,7 @@ function DialogContent({
       <DialogPrimitive.Popup
         data-slot='dialog-content'
         className={cn(
-          'bg-popover text-popover-foreground ring-foreground/10 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-6 rounded-xl p-6 text-sm ring-1 duration-100 outline-none sm:max-w-md',
+          'bg-popover text-popover-foreground ring-foreground/10 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 fixed top-1/2 left-1/2 z-50 grid max-h-[calc(var(--ph,100dvh)*0.9)] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 gap-5 overflow-y-auto rounded-3xl p-5 text-sm shadow-xl ring-1 duration-150 outline-none',
           className
         )}
         {...props}

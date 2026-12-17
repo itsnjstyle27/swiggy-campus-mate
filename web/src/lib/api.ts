@@ -10,7 +10,7 @@ export class ApiError extends Error {
   }
 }
 
-const KEY = 'ms.student'
+const KEY = 'league.student'
 
 export function getStudentId(): string | null {
   if (typeof window === 'undefined') return null
@@ -20,7 +20,7 @@ export function getStudentId(): string | null {
 export function setStudentId(id: string | null) {
   if (id) window.localStorage.setItem(KEY, id)
   else window.localStorage.removeItem(KEY)
-  window.dispatchEvent(new Event('ms:student'))
+  window.dispatchEvent(new Event('league:student'))
 }
 
 export async function api<T = any>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
@@ -41,7 +41,7 @@ export async function api<T = any>(path: string, init: RequestInit & { json?: un
   const source = res.headers.get('X-Swiggy-Source')
   if (source) {
     const savedAt = Number(res.headers.get('X-Swiggy-Saved-At')) || null
-    window.dispatchEvent(new CustomEvent('ms:source', { detail: { source, savedAt } }))
+    window.dispatchEvent(new CustomEvent('league:source', { detail: { source, savedAt } }))
   }
   const text = await res.text()
   const data = text ? safeJson(text) : null
@@ -62,5 +62,5 @@ function safeJson(t: string) {
 
 /** Tell every mounted view to refetch (after a mutation or a clock change). */
 export function invalidate() {
-  window.dispatchEvent(new Event('ms:invalidate'))
+  window.dispatchEvent(new Event('league:invalidate'))
 }

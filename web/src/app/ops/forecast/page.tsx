@@ -17,7 +17,7 @@ function heat(v: number, max: number) {
 }
 
 export default function ForecastPage() {
-  const [which, setWhich] = useState<'this' | 'next'>('next')
+  const [which, setWhich] = useState<'this' | 'next'>('this')
   const f = useApi<any>(`/ops/forecast?which=${which}`)
   const d = f.data
 
@@ -25,7 +25,7 @@ export default function ForecastPage() {
     <>
       <PageHead
         title='Demand forecast'
-        sub='Expected Mess Shield orders per hostel and slot, so partners can prep. Shared with partner restaurants each Sunday.'
+        sub='Expected Tiffin meals per gate and slot, so partners can plan the week. The final count always comes the night before.'
         action={
           <Tabs value={which} onValueChange={v => setWhich(v as 'this' | 'next')}>
             <TabsList>
@@ -46,7 +46,7 @@ export default function ForecastPage() {
               <b>
                 ~{Math.round(d.headline.total)} orders from {d.headline.hostel} on {d.headline.day_name} {d.headline.meal}
               </b>{' '}
-              (80% range {d.headline.low}–{d.headline.high}): the busiest slot of {weekLabel(d.week_start)}.
+              (80% range {d.headline.low} to {d.headline.high}): the busiest slot of {weekLabel(d.week_start)}.
             </div>
           )}
           <HostelGrid d={d} />
@@ -54,12 +54,12 @@ export default function ForecastPage() {
           <Card title='How this is computed'>
             <ul className='text-muted-foreground list-disc space-y-1 pl-5 text-sm'>
               <li>
-                <b className='text-foreground'>Booked meals</b> may still be skipped. Each is a coin flip with the hostel&apos;s skip rate ({(d.plan_skip_rate * 100).toFixed(1)}%,
-                Beta(1,9)-smoothed), so the count is Poisson-binomial: mean Σp, variance Σp(1−p).
+                <b className='text-foreground'>Booked meals</b> may still be skipped. Each is a coin flip with the campus skip rate ({(d.plan_skip_rate * 100).toFixed(1)}%,
+                Beta(1,9)-smoothed), so the count is Poisson-binomial: mean Σp, variance Σp(1-p).
               </li>
               <li>
-                <b className='text-foreground'>New bookings</b>: for every resident without a plan, the menu model&apos;s P(skip) on a flagged meal × P(book | flagged) ={' '}
-                {d.p_subscribe_given_flagged} (an assumption to replace with pilot data).
+                <b className='text-foreground'>New bookings</b>: for every resident without a plan, the menu model’s P(skip) on a flagged meal × P(book | flagged) ={' '}
+                {d.p_book_given_flagged} (an assumption to replace with pilot data).
               </li>
               <li>Ranges are 80% normal intervals. Past slots are exact. A week with no mess menu yet only counts booked meals.</li>
             </ul>
@@ -73,7 +73,7 @@ export default function ForecastPage() {
 function HostelGrid({ d }: { d: any }) {
   const max = Math.max(1, ...d.hostels.flatMap((h: any) => h.cells.map((c: any) => c.total)))
   return (
-    <Card title='By hostel gate' sub='Expected orders. Darker means busier. Hover a cell for the breakdown.'>
+    <Card title='By gate' sub='Expected orders. Darker means busier. Hover a cell for the breakdown.'>
       <div className='overflow-x-auto'>
         <table className='w-full min-w-[720px] border-separate border-spacing-[2px] text-center text-xs'>
           <thead>
@@ -104,7 +104,7 @@ function HostelGrid({ d }: { d: any }) {
                     key={c.day + c.meal}
                     className='tabular rounded-md py-2 font-semibold'
                     style={heat(c.total, max)}
-                    title={`${h.hostel} ${c.day_name} ${c.meal}: ${c.booked} booked (~${c.booked_expected} after skips) + ~${c.new_expected} new = ${c.total} (80%: ${c.low}–${c.high})`}
+                    title={`${h.hostel} ${c.day_name} ${c.meal}: ${c.booked} booked, ~${c.new_expected} new expected, ${c.total} in all (80%: ${c.low} to ${c.high})`}
                   >
                     {Math.round(c.total)}
                   </td>
@@ -120,9 +120,10 @@ function HostelGrid({ d }: { d: any }) {
 
 function PartnerSheet({ d }: { d: any }) {
   const slots = DAYS.flatMap((_, i) => [
-    { day: i, slot: 'lunch_1pm', label: 'L' },
-    { day: i, slot: 'dinner_8pm', label: 'D' },
-    { day: i, slot: 'late_10pm', label: '10p' }
+    { day: i, slot: 'lunch_1pm', label: '1 pm' },
+    { day: i, slot: 'lunch_2pm', label: '2 pm' },
+    { day: i, slot: 'dinner_8pm', label: '8 pm' },
+    { day: i, slot: 'dinner_10pm', label: '10 pm' }
   ]).filter(s => d.partners.some((p: any) => p.cells.some((c: any) => c.day === s.day && c.slot === s.slot)))
   return (
     <Card title='Partner prep sheet' sub='What each restaurant should expect, by gate-drop slot (mean, 80% range).'>
@@ -146,8 +147,8 @@ function PartnerSheet({ d }: { d: any }) {
                 {slots.map(s => {
                   const c = p.cells.find((x: any) => x.day === s.day && x.slot === s.slot)
                   return (
-                    <td key={s.day + s.slot} className='tabular px-1 py-2 text-center' title={c ? `${c.low}–${c.high}` : undefined}>
-                      {c ? Math.round(c.mean) : <span className='text-muted-foreground'>·</span>}
+                    <td key={s.day + s.slot} className='tabular px-1 py-2 text-center' title={c ? `${c.low} to ${c.high}` : undefined}>
+                      {c ? Math.round(c.mean) : <span className='text-muted-foreground'>0</span>}
                     </td>
                   )
                 })}

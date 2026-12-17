@@ -30,11 +30,11 @@ export function useApi<T = any>(path: string | null) {
   useEffect(() => {
     load()
     const on = () => load()
-    window.addEventListener('ms:invalidate', on)
-    window.addEventListener('ms:student', on)
+    window.addEventListener('league:invalidate', on)
+    window.addEventListener('league:student', on)
     return () => {
-      window.removeEventListener('ms:invalidate', on)
-      window.removeEventListener('ms:student', on)
+      window.removeEventListener('league:invalidate', on)
+      window.removeEventListener('league:student', on)
     }
   }, [load])
 

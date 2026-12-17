@@ -1,23 +1,25 @@
 'use client'
 
-// Dineout stays as Swiggy has it. Campus adds the Silver and Gold badges' Dineout cash, and marks where it's accepted.
+// Dineout stays as Swiggy has it. The League adds the Gold badge's Dineout cash, and marks where it's accepted.
 
 import { useMemo, useState } from 'react'
 
-import { BadgePercent, CalendarCheck, MapPin, Star, Users, UtensilsCrossed } from 'lucide-react'
+import { BadgePercent, CalendarCheck, MapPin, Users } from 'lucide-react'
 import { toast } from 'sonner'
 
-import { NewTag, RewardStrip } from '@/components/app/promo'
-import { ErrorBlock, LoadingBlock } from '@/components/app/states'
+import { Art } from '@/components/app/art'
+import { Stars } from '@/components/app/food-bits'
+import { RewardStrip } from '@/components/app/promo'
+import { Empty, ErrorBlock, LoadingBlock } from '@/components/app/states'
+import { restaurantArt } from '@/lib/art'
 import { rupees } from '@/lib/format'
 import { useApi } from '@/lib/use-api'
 import { cn } from '@/lib/utils'
 
-const FILTERS = ['All', 'Under ₹500 for two', 'Dineout cash', 'Near campus']
-const ART = ['bg-[#fff1e8] text-[#c2410c]', 'bg-[#eaf4ff] text-[#1d4ed8]', 'bg-[#ecf8f1] text-[#047857]', 'bg-[#f3eefe] text-[#7c3aed]']
+const FILTERS = ['All', 'Under ₹500 for two', 'Badge cash accepted', 'Near campus']
 
 export default function Dineout() {
-  const att = useApi<any>('/attendance')
+  const att = useApi<any>('/league')
   const places = useApi<any>('/dineout/restaurants')
   const [filter, setFilter] = useState('All')
 
@@ -26,31 +28,30 @@ export default function Dineout() {
     return all.filter(
       r =>
         filter === 'All' ||
-        (filter === 'Under ₹500 for two' && r.costForTwo <= 500) ||
-        (filter === 'Dineout cash' && r.cash_ok) ||
-        (filter === 'Near campus' && r.distanceKm <= 2)
+        (filter === FILTERS[1] && r.costForTwo <= 500) ||
+        (filter === FILTERS[2] && r.cash_ok) ||
+        (filter === FILTERS[3] && r.distanceKm <= 2)
     )
   }, [places.data, filter])
 
   return (
     <div className='space-y-4'>
       <header>
-        <h1 className='text-2xl font-extrabold tracking-tight text-[#1d4ed8]'>Dineout</h1>
-        <p className='text-muted-foreground text-sm'>Book a table near campus. Deals for students all week.</p>
+        <h1 className='text-[26px] leading-tight font-extrabold tracking-tight'>Dineout</h1>
+        <p className='text-muted-foreground text-[14px]'>Tables near campus, with student deals all week.</p>
       </header>
 
       <RewardStrip a={att.data} channel='dineout' />
 
-      <div className='no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4'>
+      <div className='no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4' role='radiogroup' aria-label='Filter restaurants'>
         {FILTERS.map(f => (
           <button
             key={f}
             type='button'
+            role='radio'
+            aria-checked={filter === f}
             onClick={() => setFilter(f)}
-            className={cn(
-              'shrink-0 rounded-full border px-3 py-1.5 text-[13px] font-semibold',
-              filter === f && 'border-[#1d4ed8] bg-[#eaf4ff] text-[#1d4ed8] dark:bg-[#1d4ed8]/20'
-            )}
+            className={cn('shrink-0 rounded-full border px-3.5 py-1.5 text-[13px] font-bold', filter === f ? 'border-foreground bg-foreground text-background' : 'bg-card hover:bg-muted')}
           >
             {f}
           </button>
@@ -61,54 +62,56 @@ export default function Dineout() {
         <ErrorBlock message={places.error.message} onRetry={places.reload} />
       ) : !places.data ? (
         <LoadingBlock rows={3} />
+      ) : list.length === 0 ? (
+        <Empty art='pizza' title='No table fits that'>
+          Try another filter.
+        </Empty>
       ) : (
-        <ul className='space-y-3'>
-          {list.map((r, i) => (
-            <li key={r.id} className='bg-card overflow-hidden rounded-3xl border shadow-xs'>
-              <div className={cn('relative grid h-28 place-items-center', ART[i % ART.length])}>
-                <UtensilsCrossed className='size-10 opacity-80' strokeWidth={1.5} />
-                <span className='absolute bottom-2 left-2 flex items-center gap-1 rounded-lg bg-[#1e1f24]/85 px-2 py-1 text-[11.5px] font-bold text-white'>
-                  <BadgePercent className='size-3.5' /> {r.offer}
+        <ul className='space-y-4'>
+          {list.map(r => (
+            <li key={r.id} className='tile overflow-hidden'>
+              <div className='dish-tile relative h-[150px] overflow-hidden'>
+                <Art name={restaurantArt(r.id, `${r.cuisines?.join(' ')} ${r.name}`)} size={214} className='absolute top-1/2 right-[-18px] -translate-y-1/2' />
+                <span className='absolute bottom-3 left-3 flex items-center gap-1 rounded-lg bg-[#1d4ed8] px-2.5 py-1.5 text-[13px] font-extrabold text-white'>
+                  <BadgePercent className='size-4' /> {r.offer}
                 </span>
                 {r.cash_ok && (
-                  <span className='absolute top-2 right-2'>
-                    <NewTag>BADGE CASH OK</NewTag>
+                  <span className='absolute top-3 left-3 flex items-center gap-1 rounded-lg bg-[#1e1f24] py-1 pr-2.5 pl-1 text-[11.5px] font-bold text-white'>
+                    <Art name='medal-gold' size={22} /> Badge cash accepted
                   </span>
                 )}
               </div>
-              <div className='flex items-start gap-3 p-3.5'>
-                <div className='min-w-0 flex-1'>
-                  <p className='truncate text-[15px] font-extrabold'>{r.name}</p>
-                  <p className='text-muted-foreground truncate text-xs'>
-                    {r.cuisines?.join(', ')} · {rupees(r.costForTwo)} for two
-                  </p>
-                  <p className='text-muted-foreground mt-1 flex items-center gap-3 text-xs'>
-                    <span className='flex items-center gap-0.5'>
-                      <MapPin className='size-3.5' /> {r.distanceKm} km
-                    </span>
-                    <span className='flex items-center gap-0.5'>
-                      <Users className='size-3.5' /> Groups welcome
-                    </span>
-                  </p>
+              <div className='p-4'>
+                <div className='flex items-start justify-between gap-3'>
+                  <p className='min-w-0 truncate text-[17px] font-extrabold tracking-tight'>{r.name}</p>
+                  <Stars value={r.avgRating} />
                 </div>
-                <span className='bg-success flex items-center gap-0.5 rounded-lg px-1.5 py-0.5 text-xs font-bold text-white'>
-                  {r.avgRating} <Star className='size-3 fill-current' />
-                </span>
-              </div>
-              <div className='border-t px-3.5 py-2.5'>
-                <button
-                  type='button'
-                  onClick={() => toast('Table booking isn’t part of this prototype', { description: 'Silver and Gold badge cash would apply at the table.' })}
-                  className='flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#1d4ed8] py-2 text-sm font-bold text-white'
-                >
-                  <CalendarCheck className='size-4' /> Book a table
-                </button>
+                <p className='text-muted-foreground truncate text-[13px]'>
+                  {r.cuisines?.join(', ')}, {rupees(r.costForTwo)} for two
+                </p>
+                <div className='mt-3 flex items-center justify-between gap-3'>
+                  <span className='flex items-center gap-3 text-[13px] font-semibold'>
+                    <span className='flex items-center gap-1'>
+                      <MapPin className='size-4 text-[#1d4ed8]' /> {r.distanceKm} km
+                    </span>
+                    <span className='flex items-center gap-1'>
+                      <Users className='size-4 text-[#1d4ed8]' /> Groups
+                    </span>
+                  </span>
+                  <button
+                    type='button'
+                    onClick={() => toast('Table booking isn’t part of this prototype', { description: 'Gold badge cash would apply to the bill.' })}
+                    className='flex items-center gap-1.5 rounded-xl bg-[#1d4ed8] px-4 py-2.5 text-[13.5px] font-bold text-white'
+                  >
+                    <CalendarCheck className='size-4' /> Book a table
+                  </button>
+                </div>
               </div>
             </li>
           ))}
         </ul>
       )}
-      <p className='text-muted-foreground text-center text-[11px]'>Sample restaurants. This prototype spends its Swiggy calls on Food, where Campus lives.</p>
+      <p className='text-muted-foreground text-center text-[11px]'>Sample restaurants from the simulated Dineout MCP server.</p>
     </div>
   )
 }

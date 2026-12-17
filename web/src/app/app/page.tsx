@@ -1,69 +1,82 @@
 'use client'
 
-// Swiggy's home, as a hostel student would see it once Campus ships: the usual Food / Instamart / Dineout
-// entry points, plus a Campus tile and a row of banners that carry Mess Shield and Attendance.
+// Swiggy's home as a student would see it once the League ships: the usual services and restaurants,
+// with the week's streak, tomorrow's mess menu and the next reward where they are useful.
+
+import { useState } from 'react'
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useState } from 'react'
 
-import {
-  AlertTriangle,
-  ArrowRight,
-  CakeSlice,
-  CookingPot,
-  Croissant,
-  Drumstick,
-  EggFried,
-  Pizza,
-  Salad,
-  Sandwich,
-  Search,
-  ShieldCheck,
-  ShoppingBasket,
-  Soup,
-  UtensilsCrossed,
-  type LucideIcon
-} from 'lucide-react'
+import { ArrowRight, ChevronRight, Plus, Search } from 'lucide-react'
+import { toast } from 'sonner'
 
-import { BadgeCelebration } from '@/components/app/attendance-bits'
-import { BadgeBanner, NewTag, ShieldBanner, StreakBanner } from '@/components/app/promo'
+import { tomorrow } from '@/components/app/alerts'
+import { Art, DishTile } from '@/components/app/art'
+import { MindRow, RestaurantCard } from '@/components/app/food-bits'
+import { nextOrderWins, RewardMoment, WeekDots } from '@/components/app/league-bits'
 import { ErrorBlock, LoadingBlock, SectionTitle } from '@/components/app/states'
-import { deadline, relative } from '@/lib/format'
+import { dishArt } from '@/lib/art'
+import { useCart } from '@/lib/cart'
+import { deadline, dayTime, rupees } from '@/lib/format'
 import { useApi } from '@/lib/use-api'
 import { cn } from '@/lib/utils'
 
-const MIND: { label: string; q: string; icon: LucideIcon; tint: string }[] = [
-  { label: 'Biryani', q: 'Biryani', icon: CookingPot, tint: 'bg-[#fff1e8] text-[#c2410c]' },
-  { label: 'Pizza', q: 'Pizza', icon: Pizza, tint: 'bg-[#fdecec] text-[#b91c1c]' },
-  { label: 'Dosa', q: 'Dosa', icon: EggFried, tint: 'bg-[#fef7e0] text-[#a16207]' },
-  { label: 'Rolls', q: 'Rolls', icon: Sandwich, tint: 'bg-[#eef6ee] text-[#15803d]' },
-  { label: 'Thali', q: 'Thali', icon: Soup, tint: 'bg-[#f1effd] text-[#6d28d9]' },
-  { label: 'Chicken', q: 'Chicken', icon: Drumstick, tint: 'bg-[#fdf0e7] text-[#9a3412]' },
-  { label: 'Salads', q: 'Salad', icon: Salad, tint: 'bg-[#ecf8f1] text-[#047857]' },
-  { label: 'Desserts', q: 'Dessert', icon: CakeSlice, tint: 'bg-[#fdeef5] text-[#be185d]' },
-  { label: 'Breakfast', q: 'Paratha', icon: Croissant, tint: 'bg-[#fff6e5] text-[#b45309]' }
-]
-
 export default function Home() {
-  const router = useRouter()
-  const [q, setQ] = useState('')
-  const att = useApi<any>('/attendance')
-  const week = useApi<any>('/mess-shield/week?which=this')
-  const upcoming = useApi<any[]>('/mess-shield/upcoming')
+  const league = useApi<any>('/league')
+  const me = useApi<any>('/me')
+  const tiffin = useApi<any>('/tiffin')
+  const nearby = useApi<any>('/food/nearby')
+  const past = useApi<any[]>('/orders')
+  const hostel = me.data?.living === 'hostel'
+  const week = useApi<any>(hostel ? '/tiffin/leave/week?which=this' : null)
 
-  if (att.loading && !att.data) return <LoadingBlock rows={4} />
-  if (att.error) return <ErrorBlock message={att.error.message} onRetry={att.reload} />
-  const a = att.data
+  if (league.loading && !league.data) return <LoadingBlock rows={4} className='p-4' />
+  if (league.error) return <ErrorBlock message={league.error.message} onRetry={league.reload} />
+  const a = league.data
   if (!a?.enrolled) return null
-
-  const booked = (upcoming.data ?? []).filter(m => m.status === 'scheduled' || m.status === 'locked').length
-  const flagged = week.data?.flagged?.length ?? 0
+  const next = (tiffin.data?.ahead ?? []).find((m: any) => m.status !== 'skipped')
 
   return (
-    <div className='space-y-6'>
-      <BadgeCelebration rewards={a.rewards} />
+    <div>
+      <RewardMoment rewards={a.rewards} />
+      <Hero a={a} />
+      <div className='space-y-8 px-4 pt-5 pb-8'>
+        <Services hostel={hostel} pct={a.tiffin_pct} />
+        {next ? <NextMeal m={next} /> : hostel ? <Mess week={week.data} /> : me.data && <PlanWeek />}
+        <OrderAgain past={past.data ?? []} />
+        <section>
+          <SectionTitle>What’s on your mind?</SectionTitle>
+          <MindRow />
+        </section>
+        <section>
+          <SectionTitle>{nearby.data ? `${nearby.data.restaurants.length} restaurants near campus` : 'Restaurants near campus'}</SectionTitle>
+          {nearby.error ? (
+            <ErrorBlock message={nearby.error.message} onRetry={nearby.reload} />
+          ) : !nearby.data ? (
+            <LoadingBlock rows={3} />
+          ) : (
+            <div className='space-y-4'>
+              {nearby.data.restaurants.map((r: any) => (
+                <RestaurantCard key={r.id} r={r} />
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  )
+}
 
+/* ------------------------------------------------------------------ the orange top: search and this week */
+
+function Hero({ a }: { a: any }) {
+  const router = useRouter()
+  const [q, setQ] = useState('')
+  const wins = nextOrderWins(a)
+  const needed = a.this_week.needed
+  return (
+    <section className='bg-primary relative overflow-hidden rounded-b-[2rem] px-4 pt-1 pb-4 text-white'>
       <form
         role='search'
         onSubmit={e => {
@@ -72,128 +85,251 @@ export default function Home() {
         }}
         className='relative'
       >
-        <Search className='text-muted-foreground absolute top-1/2 left-3.5 size-[18px] -translate-y-1/2' />
         <input
           value={q}
           onChange={e => setQ(e.target.value)}
-          placeholder='Search for “biryani”'
+          placeholder='Search for rajma chawal'
           aria-label='Search Swiggy'
           maxLength={60}
-          className='bg-card focus-visible:ring-primary/30 h-12 w-full rounded-2xl border pr-4 pl-10 text-[15px] shadow-xs outline-none focus-visible:ring-4'
+          className='text-foreground placeholder:text-muted-foreground bg-card h-12 w-full rounded-2xl pr-11 pl-4 text-[15px] font-medium outline-none focus-visible:ring-4 focus-visible:ring-white/50'
         />
+        <button type='submit' aria-label='Search' className='text-primary absolute top-1/2 right-1.5 grid size-9 -translate-y-1/2 place-items-center'>
+          <Search className='size-5' strokeWidth={2.6} />
+        </button>
       </form>
 
-      {a.at_risk && (
-        <Link href='/app/attendance#save' className='border-warning/40 bg-warning/10 flex items-start gap-3 rounded-2xl border p-3.5'>
-          <AlertTriangle className='text-warning mt-0.5 size-5 shrink-0' />
-          <span className='flex-1 text-sm'>
-            <b>Your streak needs saving.</b> Order from a new restaurant by {deadline(a.at_risk.deadline)} (
-            {relative(a.at_risk.deadline, a.now).replace('in ', '')} left) to keep it.
+      {a.at_risk ? (
+        <Link href='/app/attendance#save' data-tour='save-streak' className='mt-4 flex items-center gap-2'>
+          <span className='min-w-0 flex-1'>
+            <span className='block text-[26px] leading-[1.05] font-extrabold tracking-tight'>Your <span className='whitespace-nowrap'>{a.at_risk.streak}-week</span> streak is on hold</span>
+            <span className='mt-2 block text-[13.5px] leading-snug text-white/90'>You missed last week. Revive it by {deadline(a.at_risk.deadline)} to keep your {a.badge?.name ?? 'League'} badge.</span>
+            <span className='text-primary mt-3 inline-flex items-center gap-1 rounded-full bg-white px-3.5 py-2 text-[13px] font-extrabold'>
+              Save my streak <ArrowRight className='size-4' strokeWidth={2.6} />
+            </span>
           </span>
-          <ArrowRight className='mt-0.5 size-4' />
+          <Art name='flame' size={128} eager className='-mr-3 opacity-60 grayscale' />
+        </Link>
+      ) : (
+        <Link href='/app/attendance' data-tour='hero' className='relative mt-3 flex items-center'>
+          <span className='min-w-0 flex-1'>
+            <span className='flex items-baseline gap-2'>
+              <span className='tabular text-[64px] leading-none font-extrabold tracking-[-0.05em]'>{a.streak}</span>
+              <span className='text-[19px] leading-tight font-extrabold'>week{a.streak === 1 ? '' : 's'}</span>
+            </span>
+            <span className='mt-2 flex items-center gap-2.5 text-[13.5px] font-semibold'>
+              <WeekDots orders={a.this_week.orders} target={a.target} light />
+              <span className='leading-tight'>
+                {needed === 0 ? (
+                  <>
+                    This week
+                    <br /> is done
+                  </>
+                ) : (
+                  <>
+                    {needed} order{needed > 1 ? 's' : ''} to go
+                    <br /> this week
+                  </>
+                )}
+              </span>
+            </span>
+          </span>
+          <Art name='flame' size={150} eager className='glide -my-4 -mr-2 drop-shadow-[0_18px_18px_rgb(120_30_0/0.35)]' />
         </Link>
       )}
 
-      <section aria-label='Swiggy services' className='grid grid-cols-2 gap-2.5'>
-        <Tile href='/app/order' title='Food' sub='₹149+ orders build your streak' icon={UtensilsCrossed} big tint='bg-[#fff1e8] text-primary' />
-        <Tile href='/app/instamart' title='Instamart' sub='Groceries in minutes' icon={ShoppingBasket} tint='bg-[#f3eefe] text-[#7c3aed]' />
-        <Tile href='/app/dineout' title='Dineout' sub='Use your badge cash' icon={Soup} tint='bg-[#eaf4ff] text-[#1d4ed8]' />
-        <Link
-          href='/app/campus'
-          className='bg-primary promo-rings relative col-span-2 flex items-center gap-3 overflow-hidden rounded-3xl p-3.5 text-white shadow-sm transition-transform active:scale-[0.99]'
-        >
-          <span className='grid size-11 shrink-0 place-items-center rounded-2xl bg-white/15'>
-            <ShieldCheck className='size-6' />
-          </span>
-          <span className='min-w-0 flex-1'>
-            <span className='flex items-center gap-1.5 text-[16px] font-extrabold tracking-tight'>
-              Campus <span className='text-primary rounded-md bg-white px-1.5 py-px text-[10px] font-extrabold'>NEW</span>
-            </span>
-            <span className='block text-[12px] text-white/85'>Mess Shield, Attendance streaks and badge rewards</span>
-          </span>
-          <ArrowRight className='size-5' />
-        </Link>
-      </section>
-
-      <section aria-labelledby='for-campus'>
-        <SectionTitle action={<Link href='/app/campus' className='text-primary text-sm font-semibold'>Open Campus</Link>}>
-          <span id='for-campus' className='flex items-center gap-2'>
-            Made for your hostel <NewTag />
-          </span>
-        </SectionTitle>
-        <div className='no-scrollbar snap-row -mx-4 flex gap-3 overflow-x-auto px-4 pb-1'>
-          <StreakBanner a={a} />
-          <ShieldBanner flagged={flagged} booked={booked} />
-          <BadgeBanner a={a} />
-        </div>
-      </section>
-
-      <section aria-labelledby='mind'>
-        <SectionTitle>
-          <span id='mind'>What&apos;s on your mind?</span>
-        </SectionTitle>
-        <div className='grid grid-cols-3 gap-x-2 gap-y-4 sm:grid-cols-5'>
-          {MIND.map(m => (
-            <Link key={m.label} href={`/app/order?q=${encodeURIComponent(m.q)}`} className='group flex flex-col items-center gap-1.5'>
-              <span className={cn('grid size-16 place-items-center rounded-full transition-transform group-active:scale-95', m.tint)}>
-                <m.icon className='size-7' strokeWidth={1.8} />
+      {!a.at_risk && (
+        <Link href={wins.length ? '/app/order' : '/app/attendance#run'} data-tour='wins' className='text-foreground bg-card relative mt-4 flex items-center gap-2.5 rounded-2xl p-3'>
+          {wins.length > 0 ? (
+            <>
+              <span className='flex -space-x-4'>
+                {wins.map(w => (
+                  <Art key={w.key} name={w.art} size={46} eager />
+                ))}
               </span>
-              <span className='text-[12.5px] font-semibold'>{m.label}</span>
-            </Link>
-          ))}
-        </div>
-      </section>
-
-      <section className='bg-muted/60 rounded-2xl p-4'>
-        <p className='text-[13px] font-bold'>How Campus works</p>
-        <ol className='text-muted-foreground mt-2 space-y-1.5 text-[12.5px]'>
-          <li>
-            <b className='text-foreground'>1.</b> Two ₹149+ Swiggy orders a week mark you present. Miss one? Save it with a Backlog.
-          </li>
-          <li>
-            <b className='text-foreground'>2.</b> Streaks earn Bronze, Silver and Gold, with Instamart and Dineout rewards.
-          </li>
-          <li>
-            <b className='text-foreground'>3.</b> Mess Shield spots mess meals you'd skip and swaps them for ₹99–149 gate drops.
-          </li>
-        </ol>
-      </section>
-    </div>
+              <span className='min-w-0 flex-1'>
+                <span className='block text-[14px] leading-tight font-extrabold'>Your next order unlocks {wins.length > 1 ? `${wins.length} rewards` : 'a reward'}</span>
+                <span className='text-muted-foreground mt-0.5 block text-xs leading-snug'>{wins.map(w => w.title).join(', ')}</span>
+              </span>
+            </>
+          ) : (
+            <>
+              <Art name='trophy' size={46} eager />
+              <span className='min-w-0 flex-1'>
+                <span className='block text-[14px] leading-tight font-extrabold'>{a.run.days > 0 ? `Daily Run: ${a.run.days} day${a.run.days > 1 ? 's' : ''} in a row` : 'Start a Daily Run'}</span>
+                <span className='text-muted-foreground mt-0.5 block text-xs leading-snug'>
+                  {a.run.days_to_next} more to {a.run.next_bonus.label}
+                  {a.run.ordered_today ? '. Today is done.' : a.run.days > 0 ? '. Order today to keep it.' : ''}
+                </span>
+              </span>
+            </>
+          )}
+          <ChevronRight className='text-muted-foreground size-5 shrink-0' />
+        </Link>
+      )}
+    </section>
   )
 }
 
-function Tile({
-  href,
-  title,
-  sub,
-  icon: Icon,
-  tint,
-  big
-}: {
-  href: string
-  title: string
-  sub: string
-  icon: LucideIcon
-  tint: string
-  big?: boolean
-}) {
+/* ------------------------------------------------------------------ the four ways in */
+
+function Services({ hostel, pct }: { hostel: boolean; pct: number }) {
   return (
-    <Link
-      href={href}
-      className={cn(
-        'bg-card relative flex flex-col justify-between overflow-hidden rounded-3xl border p-3.5 shadow-xs transition-transform active:scale-[0.98]',
-        big ? 'row-span-2 min-h-[188px]' : 'min-h-[88px]'
-      )}
-    >
-      <span>
-        <span className='flex items-center gap-1.5'>
-          <span className='text-[16px] font-extrabold tracking-tight'>{title}</span>
-        </span>
-        <span className='text-muted-foreground mt-0.5 block text-[11.5px] leading-snug'>{sub}</span>
+    <section aria-label='Swiggy services' className='grid grid-cols-2 gap-3'>
+      <Service href='/app/order' title='Food' sub='From restaurants' art='biryani-chicken' />
+      <Service href='/app/tiffin' title='Tiffin' sub={pct > 0 ? `${pct}% off with your badge` : hostel ? 'Skip a bad mess meal' : 'Your week, planned'} art='tiffin' isNew />
+      <Service href='/app/instamart' title='Instamart' sub='In 12 minutes' art='im-bananas' />
+      <Service href='/app/dineout' title='Dineout' sub='Tables near campus' art='pizza' />
+    </section>
+  )
+}
+
+function Service({ href, title, sub, art, isNew }: { href: string; title: string; sub: string; art: string; isNew?: boolean }) {
+  return (
+    <Link href={href} data-tour={`go-${title.toLowerCase()}`} className='tile relative h-[116px] overflow-hidden p-3.5 transition-transform active:scale-[0.98]'>
+      <span className='flex items-center gap-1.5 text-[16px] leading-tight font-extrabold tracking-tight'>
+        {title}
+        {isNew && <span className='bg-primary rounded-md px-1.5 py-px text-[10px] font-extrabold text-white'>NEW</span>}
       </span>
-      <span className={cn('grid place-items-center self-end rounded-2xl', big ? 'size-20' : 'size-10', tint)}>
-        <Icon className={big ? 'size-10' : 'size-5'} strokeWidth={1.8} />
-      </span>
+      <span className='text-muted-foreground mt-0.5 block max-w-[96px] text-[12px] leading-snug'>{sub}</span>
+      <Art name={art} size={98} eager className='absolute -right-3 -bottom-4' />
     </Link>
+  )
+}
+
+/* ------------------------------------------------------------------ Tiffin, at the moment it helps */
+
+function Mess({ week }: { week: any }) {
+  const t = tomorrow(week)
+  if (week?.menu_status === 'missing')
+    return (
+      <Link href='/app/tiffin' className='tile flex items-center gap-3 p-4'>
+        <Art name='tiffin' size={64} />
+        <span className='flex-1'>
+          <span className='block text-[15px] font-extrabold'>This week’s mess menu is missing</span>
+          <span className='text-muted-foreground block text-[13px]'>Add it once and your whole hostel can use it.</span>
+        </span>
+        <ChevronRight className='text-muted-foreground size-5' />
+      </Link>
+    )
+  if (!t) return null
+  return (
+    <section>
+      <SectionTitle action={<span className='text-muted-foreground text-xs font-semibold'>{week.hostel} mess</span>}>On the menu tomorrow</SectionTitle>
+      <div className='tile overflow-hidden'>
+        <ul className='divide-y'>
+          {t.meals.map((m: any) => {
+            const skip = m.likely_skip && !m.booked
+            return (
+              <li key={m.key} className='flex items-start gap-3 px-4 py-3'>
+                <span className='text-muted-foreground w-12 shrink-0 pt-px text-[13px] font-bold capitalize'>{m.meal}</span>
+                <span className='min-w-0 flex-1'>
+                  <span className='block text-[14px] leading-snug font-semibold'>{m.dishes.join(', ')}</span>
+                  {m.booked ? (
+                    <span className='text-success mt-0.5 block text-xs font-bold'>On leave: {m.booked.item_name}</span>
+                  ) : (
+                    skip && <span className='text-primary mt-0.5 block text-xs font-bold'>{m.disliked.length ? `You don’t eat ${m.disliked.join(' or ')}` : m.reasons[0]}</span>
+                  )}
+                </span>
+              </li>
+            )
+          })}
+        </ul>
+        <Link href='/app/tiffin' data-tour='take-leave' className='bg-accent flex items-center gap-2 px-4 py-2.5'>
+          <Art name='tiffin' size={38} />
+          <span className='flex-1 text-[13px] leading-snug'>
+            <b>{t.bad ? `Take leave from ${t.bad.meal}` : 'Keep the mess, skip the bad days'}</b>
+            <span className='text-muted-foreground block text-xs'>{t.bad ? `Closes ${dayTime(t.bad.cutoff)}` : 'See the whole week'}</span>
+          </span>
+          <ChevronRight className='text-primary size-5' strokeWidth={2.6} />
+        </Link>
+      </div>
+    </section>
+  )
+}
+
+function NextMeal({ m }: { m: any }) {
+  return (
+    <section>
+      <SectionTitle>Your next Tiffin meal</SectionTitle>
+      <Link href='/app/tiffin' className='tile flex items-center gap-3.5 p-3'>
+        <DishTile name={dishArt(m.item_id, m.item_name)} size={84} />
+        <span className='min-w-0 flex-1'>
+          <span className='block text-[15px] leading-snug font-extrabold'>{m.item_name}</span>
+          <span className='text-muted-foreground block text-[13px]'>{m.restaurant_name}</span>
+          <span className='text-success mt-1 block text-[13px] font-bold'>
+            {m.day_name}, {m.slot_label.replace(':00', '')} at your gate
+          </span>
+        </span>
+        <ChevronRight className='text-muted-foreground size-5' />
+      </Link>
+    </section>
+  )
+}
+
+function PlanWeek() {
+  return (
+    <Link href='/app/tiffin' className='promo-rings relative flex items-center overflow-hidden rounded-[1.25rem] bg-[#1e1f24] p-4 text-white'>
+      <span className='relative z-10 min-w-0 flex-1'>
+        <span className='block text-[18px] leading-tight font-extrabold tracking-tight'>Every meal of your week, one price</span>
+        <span className='mt-1 block text-[13px] text-white/75'>No mess? Pick a partner, a menu and a time.</span>
+        <span className='mt-3 inline-flex items-center gap-1 rounded-full bg-white px-3 py-1.5 text-[13px] font-extrabold text-[#1e1f24]'>
+          Plan my week <ArrowRight className='size-3.5' strokeWidth={2.6} />
+        </span>
+      </span>
+      <Art name='tiffin' size={112} className='relative z-10 -mr-1' />
+    </Link>
+  )
+}
+
+/* ------------------------------------------------------------------ order again */
+
+function OrderAgain({ past }: { past: any[] }) {
+  const cart = useCart()
+  const seen = new Set<string>()
+  const usual = past
+    .flatMap(o => o.items.map((i: any) => ({ ...i, restaurant_id: o.restaurant_id, restaurant_name: o.restaurant_name })))
+    .filter(i => i.id && i.price && !seen.has(i.id) && seen.add(i.id))
+    .slice(0, 6)
+  if (!usual.length) return null
+  return (
+    <section>
+      <SectionTitle
+        action={
+          <Link href='/app/orders' className='text-primary text-[13px] font-bold'>
+            All orders
+          </Link>
+        }
+      >
+        Order again
+      </SectionTitle>
+      <div className='no-scrollbar snap-row -mx-4 flex gap-3 overflow-x-auto px-4 pb-1'>
+        {usual.map(i => {
+          const inCart = cart.qty(i.id) > 0
+          return (
+            <div key={i.id} className='tile relative w-[148px] shrink-0 snap-start p-2'>
+              <Link href={`/app/restaurant/${i.restaurant_id}`} className='block'>
+                <DishTile name={dishArt(i.id, i.name)} size={132} className='rounded-2xl' />
+                <span className='mt-2 line-clamp-2 block min-h-[2.4em] px-1 text-[13.5px] leading-tight font-bold'>{i.name}</span>
+                <span className='text-muted-foreground block truncate px-1 text-[11.5px]'>{i.restaurant_name}</span>
+              </Link>
+              <div className='mt-1 flex items-center justify-between pl-1'>
+                <span className='tabular text-[14px] font-extrabold'>{rupees(i.price / i.quantity)}</span>
+                <button
+                  type='button'
+                  aria-label={`Add ${i.name}`}
+                  onClick={() => {
+                    cart.add({ id: i.id, name: i.name, price: i.price / i.quantity, isVeg: !/chicken|mutton|egg|fish/i.test(i.name), restaurantId: i.restaurant_id, restaurantName: i.restaurant_name })
+                    if (!cart.restaurant || cart.restaurant.id === i.restaurant_id) toast.success(`${i.name} added`)
+                  }}
+                  className={cn('grid size-8 place-items-center rounded-full', inCart ? 'bg-success text-white' : 'bg-success/12 text-success')}
+                >
+                  <Plus className='size-[18px]' strokeWidth={3} />
+                </button>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    </section>
   )
 }

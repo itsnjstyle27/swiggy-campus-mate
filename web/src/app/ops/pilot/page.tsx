@@ -46,13 +46,13 @@ export default function PilotPage() {
       </SimNote>
 
       <div className='mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4'>
-        <Stat label='Extra orders per student' value={`${d.did.per_month} / month`} hint={`95% CI ${d.did.ci95_month[0]}–${d.did.ci95_month[1]} (target ≥ 3)`} tone={d.did.per_month >= 3 ? 'good' : 'bad'} />
-        <Stat label='Per week (difference-in-differences)' value={d.did.per_week.toFixed(2)} hint={`95% CI ${d.did.ci95[0]}–${d.did.ci95[1]}, student bootstrap`} />
+        <Stat label='Extra orders per student' value={`${d.did.per_month} / month`} hint={`95% CI ${d.did.ci95_month[0]} to ${d.did.ci95_month[1]} (target ≥ 3)`} tone={d.did.per_month >= 3 ? 'good' : 'bad'} />
+        <Stat label='Per week (difference-in-differences)' value={d.did.per_week.toFixed(2)} hint={`95% CI ${d.did.ci95[0]} to ${d.did.ci95[1]}, student bootstrap`} />
         <Stat label='Pre-trend check' value={d.pre_trend.ok ? 'Passes' : 'Fails'} hint={`gap slope ${d.pre_trend.slope_per_week} orders/week before launch`} tone={d.pre_trend.ok ? 'good' : 'bad'} />
         <Stat
           label={`Stop rule at week ${d.stop_rule.week}`}
           value={`₹${d.stop_rule.cost_per_extra_order.toFixed(2)}`}
-          hint={`per extra order (limit ₹${d.stop_rule.limit}) · ${d.stop_rule.action}`}
+          hint={`per extra order (limit ₹${d.stop_rule.limit}). ${d.stop_rule.action}`}
           tone={d.stop_rule.triggered ? 'bad' : 'good'}
         />
       </div>
@@ -60,7 +60,7 @@ export default function PilotPage() {
       <Card
         className='mt-5'
         title='Orders per student per week'
-        sub='Pilot hostels vs comparison hostels. The pilot starts after week 0; the gap after launch is the effect.'
+        sub='Pilot hostels against comparison hostels. The League launches after week 0; the gap after that is the effect.'
         action={
           <button type='button' className='text-primary text-xs font-semibold' onClick={() => setTable(t => !t)} aria-pressed={table}>
             {table ? 'Show chart' : 'Show table'}
@@ -88,7 +88,7 @@ export default function PilotPage() {
           </table>
         ) : (
           <div className='h-72'>
-            <ResponsiveContainer width='100%' height='100%'>
+            <ResponsiveContainer initialDimension={{ width: 640, height: 260 }} width='100%' height='100%'>
               <LineChart data={series} margin={{ top: 8, right: 110, bottom: 4, left: -12 }}>
                 <CartesianGrid vertical={false} stroke='var(--border)' />
                 <ReferenceArea x1={0.5} x2={last.week} fill='var(--muted)' fillOpacity={0.5} />
@@ -132,8 +132,8 @@ export default function PilotPage() {
         )}
       </Card>
 
-      <div className='mt-5 grid gap-5 lg:grid-cols-2'>
-        <Card title='Success metrics' sub='The six pilot targets from the business model.'>
+      <div className='mt-5 grid grid-cols-1 gap-5 lg:grid-cols-2'>
+        <Card title='Success metrics' sub='The targets this pilot would be judged on.'>
           <ul className='divide-y'>
             {d.metrics.map((m: any) => (
               <li key={m.key} className='flex items-center justify-between gap-3 py-2.5'>
@@ -141,7 +141,7 @@ export default function PilotPage() {
                   <p className='text-sm font-semibold'>{m.label}</p>
                   <p className='text-muted-foreground text-xs'>
                     target {m.direction === '>=' ? '≥' : '<'} {fmtMetric(m.target, m.unit)}
-                    {m.ci ? ` · 95% CI ${m.ci[0]}–${m.ci[1]}` : ''}
+                    {m.ci ? `, 95% CI ${m.ci[0]} to ${m.ci[1]}` : ''}
                   </p>
                 </div>
                 <div className='flex items-center gap-2'>
@@ -179,7 +179,7 @@ export default function PilotPage() {
                 ))}
               </tbody>
             </table>
-            <p className='text-muted-foreground mt-2 text-xs'>Rule: if this passes ₹{d.stop_rule.limit} by week {d.stop_rule.week}, cut the Gold bonus.</p>
+            <p className='text-muted-foreground mt-2 text-xs'>Rule: if this passes ₹{d.stop_rule.limit} by week {d.stop_rule.week}, cut the Daily Run bonuses first.</p>
           </div>
         </Card>
       </div>

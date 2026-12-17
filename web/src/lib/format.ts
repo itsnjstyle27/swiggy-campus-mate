@@ -8,9 +8,10 @@ export function parse(iso: string) {
 }
 
 export function rupees(n: number | null | undefined, opts: { sign?: boolean } = {}) {
-  if (n === null || n === undefined || Number.isNaN(n)) return '—'
+  if (n === null || n === undefined || Number.isNaN(n)) return '-'
   const abs = Math.abs(n)
-  const s = '₹' + abs.toLocaleString('en-IN', { maximumFractionDigits: abs % 1 ? 2 : 0 })
+  const paise = abs % 1 ? 2 : 0
+  const s = '₹' + abs.toLocaleString('en-IN', { minimumFractionDigits: paise, maximumFractionDigits: paise })
   if (opts.sign) return (n < 0 ? '−' : '+') + s
   return n < 0 ? '−' + s : s
 }
@@ -53,7 +54,7 @@ export function relative(iso: string, nowIso: string) {
 export function weekLabel(weekStart: string) {
   const a = parse(weekStart)
   const b = new Date(a.getTime() + 6 * 86400000)
-  return `${a.getDate()} ${MON[a.getMonth()]} – ${b.getDate()} ${MON[b.getMonth()]}`
+  return `${a.getDate()} ${MON[a.getMonth()]} to ${b.getDate()} ${MON[b.getMonth()]}`
 }
 
 export function pct(x: number, digits = 0) {
